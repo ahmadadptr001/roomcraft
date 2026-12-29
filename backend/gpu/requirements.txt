@@ -1,0 +1,4 @@
+fastapi>=0.120,<1
+uvicorn>=0.35,<1
+python-multipart>=0.0.20
+idol @ git+https://github.com/speridlabs/idol-sdk.git@568a9621df49ef470eff92a4d971ed350fdc8d83
