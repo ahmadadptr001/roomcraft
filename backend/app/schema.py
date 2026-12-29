@@ -2,13 +2,11 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 Color = Annotated[str, Field(pattern=r"^#[a-fA-F0-9]{6}$")]
 Size = Annotated[float, Field(ge=0.05, le=30)]
-Unit = Annotated[float, Field(ge=0, le=1)]
-Box = tuple[Unit, Unit, Unit, Unit]
 Kind = Literal[
     "bed",
     "wardrobe",
@@ -33,6 +31,10 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
 
 
+Wall = Literal["back", "left", "front", "right"]
+Relative = Annotated[float, Field(ge=0, le=1)]
+
+
 class Room(Record):
     width: float = Field(ge=2, le=20)
     depth: float = Field(ge=2, le=20)
@@ -43,6 +45,10 @@ class Room(Record):
     window: bool = True
     door: bool = True
     decor: bool = True
+    door_wall: Wall | None = None
+    window_wall: Wall | None = None
+    door_position: Relative | None = None
+    window_position: Relative | None = None
 
 
 class Furniture(Record):
@@ -58,7 +64,10 @@ class Furniture(Record):
     color: Color
     locked: bool = False
     image: ID | None = None
+    # Stored by older clients. Keep the reference intact when opening a legacy room.
     splat: ID | None = None
+    mesh: ID | None = None
+    lift: float = Field(default=0, ge=0, le=6)
 
 
 class Project(Record):
@@ -87,51 +96,16 @@ class Photos(Record):
         return self
 
 
-class Analysis(Photos):
+class Reconstruction(Photos):
     consent: Literal[True]
-    width: float = Field(ge=2, le=20)
-    depth: float = Field(ge=2, le=20)
+    name: str = Field(default="Kamar dari foto", min_length=1, max_length=64)
+    width: float | None = Field(default=None, ge=2, le=20)
+    depth: float | None = Field(default=None, ge=2, le=20)
+    height: float | None = Field(default=None, ge=2, le=6)
 
-
-class Segment(Record):
-    photo: ID
-    box: Box | None = None
-    points: list[tuple[Unit, Unit, Literal[0, 1]]] = Field(default_factory=list, max_length=32)
-
-    @model_validator(mode="after")
-    def has_hints(self):
-        if self.box:
-            x0, y0, x1, y1 = self.box
-            if x1 - x0 < 0.005 or y1 - y0 < 0.005:
-                raise ValueError("Area pilihan terlalu kecil")
-        elif not any(p[2] for p in self.points):
-            raise ValueError("Tandai satu objek terlebih dulu")
-        return self
-
-
-class DepthObject(Record):
-    id: ID
-    photo: ID
-    box: Box
-    position: tuple[Unit, Unit] | None = None
-    object_depth: Size | None = None
-
-
-class DepthRequest(Photos):
-    objects: list[DepthObject] = Field(default_factory=list, max_length=40)
-    room_depth: float | None = Field(default=None, ge=2, le=20)
-
-    @model_validator(mode="after")
-    def validate_choices(self):
-        if len({item.id for item in self.objects}) != len(self.objects):
-            raise ValueError("ID pilihan harus unik")
-        for item in self.objects:
-            x, y, right, bottom = item.box
-            if item.photo not in self.photos or right <= x or bottom <= y:
-                raise ValueError("Pilihan harus berada pada satu foto yang disertakan")
-        return self
-
-
-class Generation(Record):
-    mask: ID
-    detail: Literal[65536, 262144] = 65536
+    @field_validator("consent", mode="before")
+    @classmethod
+    def explicit_consent(cls, value):
+        if value is not True:
+            raise ValueError("Perlu persetujuan untuk mengirim foto.")
+        return value

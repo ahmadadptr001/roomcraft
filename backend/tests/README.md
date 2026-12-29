@@ -4,9 +4,9 @@
   <strong>Roomcraft</strong> &nbsp; / &nbsp; Tinjau pilihan
 </p>
 
-# Sebelum masuk ke studio
+# Setelah ruangan terbuka
 
-Luangkan sebentar untuk mencocokkan daftar barang dengan foto. Di kamar contoh ada lima benda yang bisa kamu tata secara terpisah.
+Luangkan sebentar untuk mencocokkan daftar **Objek** dengan foto. Di kamar contoh ada lima benda yang bisa kamu tata secara terpisah.
 
 <br>
 
@@ -22,9 +22,9 @@ Luangkan sebentar untuk mencocokkan daftar barang dengan foto. Di kamar contoh a
 
 **Jumlahnya sesuai?** Tempat tidur dan bantalnya dihitung sebagai satu barang. Pastikan kursi yang terlihat dari dua sudut juga hanya muncul sekali.
 
-**Namanya tepat?** Pilih barang yang keliru lalu sesuaikan jenisnya. Kursi santai dan kursi kayu membutuhkan ruang yang berbeda.
+**Namanya tepat?** Pilih kursi dan beri nama yang mudah kamu kenali saat membuka salinan kamar.
 
-**Ukurannya masuk akal?** Gunakan lebar dan panjang kamar yang sudah kamu ukur. Perkiraan posisi dari foto masih bisa kamu sesuaikan setelah memilih **Buat studio**.
+**Ukurannya masuk akal?** Gunakan lebar dan panjang kamar yang sudah kamu ukur. Perbaiki ukuran dan posisi yang meleset di panel properti.
 
 <br>
 

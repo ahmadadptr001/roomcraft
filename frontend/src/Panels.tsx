@@ -15,9 +15,22 @@ import {
   Check,
   SlidersHorizontal,
 } from 'lucide-react'
-import { angle, catalog, fmt, cm, issues, type Design, type Room, type Item, type Kind } from './domain'
+import {
+  openings,
+  wallFrame,
+  angle,
+  catalog,
+  fmt,
+  cm,
+  issues,
+  type Design,
+  type Room,
+  type Item,
+  type Kind,
+} from './domain'
 import { Editable, IconButton, NumberField, Palette, Select, Toggle } from './ui'
-import { api, asset } from './api'
+import { asset, jobStats, type Job } from './api'
+import type { MeshState } from './scene/studio'
 
 export type Thumbs = Partial<Record<Kind, string>>
 const itemColors = ['#eee4d4', '#ceb190', '#a77552', '#849889', '#566976', '#373b37']
@@ -180,6 +193,42 @@ export function Library({ thumbs, add }: { thumbs: Thumbs; add: (k: Kind) => voi
     </div>
   )
 }
+function OpeningControl({
+  room,
+  kind,
+  update,
+}: {
+  room: Room
+  kind: 'door' | 'window'
+  update: (patch: Partial<Room>) => void
+}) {
+  const label = kind === 'window' ? 'jendela' : 'pintu'
+  const value = openings(room)[kind]
+  const length = wallFrame(room, value.wall).length
+  const position = cm(length / 2 + value.offset)
+  return (
+    <div className="opening-options">
+      <Select
+        label={'Dinding ' + label}
+        value={value.wall}
+        update={(side) => update({ [kind + '_wall']: side, [kind + '_position']: 0.5 })}
+        choices={[
+          ['left', 'Kiri'],
+          ['back', 'Belakang'],
+          ['right', 'Kanan'],
+          ['front', 'Depan'],
+        ]}
+      />
+      <NumberField
+        label={'Posisi ' + label}
+        value={position}
+        min={0}
+        max={cm(length)}
+        onChange={(n) => update({ [kind + '_position']: n / 100 / length })}
+      />
+    </div>
+  )
+}
 export function RoomPanel({
   room: r,
   update,
@@ -258,22 +307,28 @@ export function RoomPanel({
       <section>
         <h4>Elemen ruang</h4>
         <Toggle label="Jendela & tirai" value={r.window} update={(window) => update({ window })} />
+        {r.window && <OpeningControl kind="window" room={r} update={update} />}
         <Toggle label="Pintu" value={r.door} update={(door) => update({ door })} />
-        <Toggle label="Hiasan dinding" value={r.decor} update={(decor) => update({ decor })} />
-        {r.window && r.depth < 2.6 && (
-          <p className="hint">Jendela tampil pada ruangan sepanjang 2,6 m atau lebih.</p>
+        {r.door && <OpeningControl kind="door" room={r} update={update} />}
+        {(r.door || r.window) && (
+          <p className="hint">
+            Saat menghadap dinding dari dalam, ukur dari ujung kiri ke tengah pintu atau jendela.
+          </p>
         )}
+        <Toggle label="Hiasan dinding" value={r.decor} update={(decor) => update({ decor })} />
       </section>
     </div>
   )
 }
 export function Objects({
+  job,
   doc,
   selected,
   thumbs,
   select,
   patch,
 }: {
+  job?: Job
   doc: Design
   selected: string | null
   thumbs: Thumbs
@@ -286,6 +341,18 @@ export function Objects({
         <h2>Objek ruangan</h2>
         <span className="count">{doc.items.length}</span>
       </div>
+      {job && (
+        <details className="job-result" open={!!job.warnings?.length}>
+          <summary>Hasil dari foto</summary>
+          <p>
+            {job.count} furnitur · {jobStats(job).duration}
+          </p>
+          <p title="Sampel penggunaan seluruh GPU di server">Puncak VRAM {jobStats(job).vram}</p>
+          {job.warnings?.map((text, index) => (
+            <p key={index}>{text}</p>
+          ))}
+        </details>
+      )}
       {doc.items.length === 0 && (
         <p className="hint">Pilih furnitur dari katalog atau tambahkan dari foto.</p>
       )}
@@ -318,41 +385,40 @@ interface InspectorProps {
   duplicate: () => void
   remove: () => void
   patch: (data: Partial<Item>) => void
-  onIdol: (id: string) => void
+  meshState?: MeshState
+  retryMesh: () => void
 }
-export function Inspector({ item: i, doc, thumbs, close, duplicate, remove, patch, onIdol }: InspectorProps) {
+export function Inspector({
+  item: i,
+  doc,
+  thumbs,
+  close,
+  duplicate,
+  remove,
+  patch,
+  meshState,
+  retryMesh,
+}: InspectorProps) {
   const trouble = issues(i, doc)
   const reset = catalog.find((m) => m.kind === i.kind)!
   const [advanced, show] = useState(false)
-  const [ready, setReady] = useState(false)
-  useEffect(() => {
-    setReady(false)
-    if (!i.image || i.splat) return
-    let current = true
-    void api
-      .status()
-      .then((s) => {
-        if (current) setReady(s.idol)
-      })
-      .catch(() => {})
-    return () => {
-      current = false
-    }
-  }, [i.image, i.splat])
-  function resize(key: 'w' | 'h' | 'd', size: number) {
-    if (i.splat) {
-      const scale = size / i[key]
-      const dims = { w: i.w * scale, h: i.h * scale, d: i.d * scale }
-      if (Object.values(dims).every((v) => v >= 0.05 && v <= 30)) patch(dims)
-    } else patch({ [key]: size })
-  }
   return (
     <aside className="inspector" aria-label="Properti furnitur">
       <div className="inspector-head">
         <img src={i.image ? asset(i.image) : thumbs[i.kind]} alt="" />
         <div>
           <Editable label="Nama furnitur" value={i.name} save={(name) => patch({ name })} />
-          <small>{i.splat ? 'Model Idol' : i.image ? 'Foto · model katalog' : 'Model katalog'}</small>
+          <small>
+            {i.mesh
+              ? meshState === 'failed'
+                ? 'Model belum tersedia'
+                : meshState === 'ready'
+                  ? 'Mira-Scene · 3D'
+                  : 'Memuat model…'
+              : i.image
+                ? 'Foto · model katalog'
+                : 'Model katalog'}
+          </small>
         </div>
         <IconButton label="Tutup properti" icon={X} action={close} />
       </div>
@@ -383,13 +449,15 @@ export function Inspector({ item: i, doc, thumbs, close, duplicate, remove, patc
           <section>
             <h4>
               Ukuran{' '}
-              <button
-                className="link"
-                title="Kembalikan ukuran katalog"
-                onClick={() => patch({ w: reset.w, d: reset.d, h: reset.h })}
-              >
-                <Undo2 size={13} /> Reset
-              </button>
+              {!i.mesh && (
+                <button
+                  className="link"
+                  title="Kembalikan ukuran katalog"
+                  onClick={() => patch({ w: reset.w, d: reset.d, h: reset.h })}
+                >
+                  <Undo2 size={13} /> Reset
+                </button>
+              )}
             </h4>
             <div className="numbers">
               <NumberField
@@ -397,26 +465,26 @@ export function Inspector({ item: i, doc, thumbs, close, duplicate, remove, patc
                 min={5}
                 max={2000}
                 value={cm(i.w)}
-                onChange={(v) => resize('w', v / 100)}
+                onChange={(v) => patch({ w: v / 100 })}
               />
               <NumberField
                 label="Panjang"
                 min={5}
                 max={2000}
                 value={cm(i.d)}
-                onChange={(v) => resize('d', v / 100)}
+                onChange={(v) => patch({ d: v / 100 })}
               />
               <NumberField
                 label="Tinggi"
                 min={5}
                 max={600}
                 value={cm(i.h)}
-                onChange={(v) => resize('h', v / 100)}
+                onChange={(v) => patch({ h: v / 100 })}
               />
             </div>
-            {i.splat && <p className="hint">Ukuran model Idol berubah proporsional.</p>}
+            {i.mesh && <p className="hint">Sesuaikan ukuran dengan hasil pengukuranmu.</p>}
           </section>
-          {!i.splat && (
+          {!i.mesh && (
             <section>
               <h4>Warna</h4>
               <Palette value={i.color} onChange={(color) => patch({ color })} colors={itemColors} />
@@ -451,25 +519,27 @@ export function Inspector({ item: i, doc, thumbs, close, duplicate, remove, patc
                   unit="°"
                   onChange={(yaw) => patch({ yaw })}
                 />
+                <NumberField
+                  label="Elevasi"
+                  min={0}
+                  max={Math.max(0, cm(doc.room.height - i.h))}
+                  value={cm(i.lift ?? 0)}
+                  onChange={(v) => patch({ lift: v / 100 })}
+                />
               </div>
             )}
           </section>
         </>
       )}
-      {i.image && !i.splat && ready && (
-        <button className="action full" onClick={() => onIdol(i.id)}>
-          <Box size={15} />
-          Buat model dengan Idol
+      {i.mesh && meshState === 'failed' && (
+        <button className="outline" onClick={retryMesh}>
+          Muat ulang model
         </button>
       )}
-      {i.image && !i.splat && !ready && (
-        <p className="hint">Potongan foto tersimpan. Kamu bisa membuat model baru saat Idol siap.</p>
-      )}
-      {i.splat && (
-        <button className="outline full" onClick={() => patch({ splat: undefined })}>
-          <Box size={15} />
-          Pakai model katalog
-        </button>
+      {i.splat && !i.mesh && (
+        <p className="hint">
+          Proyek lama ditampilkan dengan model katalog. Impor lagi foto asli untuk membuat model Mira-Scene.
+        </p>
       )}
       {i.locked && (
         <p className="hint lock-note">

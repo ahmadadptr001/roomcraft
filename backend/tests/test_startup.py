@@ -1,9 +1,7 @@
 """Launch and recovery checks. Neither external models nor real tunnels are created."""
 
 import asyncio
-import hashlib
 import io
-import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -15,62 +13,57 @@ from app import server
 
 
 def test_cached_models_and_incomplete_file(tmp_path, monkeypatch, settings):
-    content = b"weights"
-    full = hashlib.sha256(content).hexdigest()
     settings.roomcraft_models = tmp_path
-    settings.hf_token = "test-account"
-    monkeypatch.setattr(
-        models,
-        "IDOL_REPOS",
-        {
-            "idol": ("test/main", "v1", {"config.json": 2, "model.safetensors": full}),
-            "dinov3": ("test/dino", "v2", {"weights": full}),
-            "flux2_vae": ("test/flux", "v3", {"vae/weights": full}),
-        },
-    )
+    monkeypatch.setattr(models, "MODELS", {"mira": ("test", "revision", {"file": 7})})
     calls = []
 
     def fetch(**kw):
-        assert kw["token"] == settings.hf_token
-        calls.append((kw["filename"], kw["force_download"]))
-        path = kw["local_dir"] / kw["filename"]
-        path.parent.mkdir(exist_ok=True, parents=True)
-        path.write_bytes(b"{}" if kw["filename"] == "config.json" else content)
+        calls.append(kw)
+        kw["local_dir"].mkdir(exist_ok=True)
+        (kw["local_dir"] / kw["filename"]).write_bytes(b"weights")
 
-    paths = models.download_idol(settings, fetch)
-    assert set(paths) == {"idol", "dinov3", "flux2_vae"}
-    assert len(calls) == 4
-    calls.clear()
-    assert models.download_idol(settings, fetch) == paths
-    assert not calls
-    (tmp_path / "idol" / "dinov3" / "v2" / "weights").write_bytes(b"partial")
-    models.download_idol(settings, fetch)
-    assert calls == [("weights", True)]
+    models.prepare_models(settings, fetch)
+    models.prepare_models(settings, fetch)
+    assert len(calls) == 1 and calls[0]["revision"] == "revision"
+    (tmp_path / "mira" / "file").write_bytes(b"bad")
+    models.prepare_models(settings, fetch)
+    assert len(calls) == 2 and calls[-1]["force_download"]
 
 
-def test_gated_files_reported_without_credential_leaks(settings, monkeypatch, tmp_path, capsys):
+def test_gated_files_reported_without_credential_leaks(settings, tmp_path):
     settings.roomcraft_models = tmp_path
-    settings.hf_token = "token-for-test-only"
-    settings.roomcraft_idol = "auto"
-    monkeypatch.setattr(models, "FILES", {})
-    monkeypatch.setattr(models, "IDOL_REPOS", {"dinov3": ("test/privat", "v1", {"file": 1})})
+    settings.hf_token = "private"
 
-    def deny(**kwargs):
-        raise PermissionError(settings.hf_token)
+    def deny(**kw):
+        raise ValueError(kw["token"])
 
-    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=deny))
-    assert models.prepare_models(settings) is None
-    message = capsys.readouterr().out
-    assert "test/privat" in message and settings.hf_token not in message
-    settings.roomcraft_idol = "required"
-    with pytest.raises(RuntimeError, match="HF_TOKEN"):
-        models.prepare_models(settings)
+    with pytest.raises(RuntimeError, match="facebook/sam3") as failure:
+        models.prepare_models(settings, deny)
+    assert settings.hf_token not in str(failure.value)
 
 
 def test_installer_rejects_changed_binary(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(b"bad"))
     with pytest.raises(RuntimeError, match="Checksum"):
         launcher.download_verified("https://example.invalid", "wrong", tmp_path / "download")
+
+
+def test_checks_both_access_permissions_before_download(settings):
+    settings.hf_token = "private"
+    checked = []
+
+    def lookup(url, token):
+        checked.append(url)
+        raise RuntimeError(token)
+
+    pending = {"sam3": ["sam3.pt"], "dinov3": ["model.safetensors", "config.json"]}
+    with pytest.raises(RuntimeError) as error:
+        models.check_access(settings, pending, lookup, lambda **kw: kw["filename"])
+    assert checked == ["sam3.pt", "model.safetensors"]
+    assert "facebook/sam3" in str(error.value) and "dinov3-vitl16" in str(error.value)
+    assert "private" not in str(error.value)
+    models.check_access(settings, {}, lookup, None)
+    assert len(checked) == 2
 
 
 def test_existing_tool_is_reused(monkeypatch, tmp_path):
@@ -176,33 +169,3 @@ def test_tunnel_never_starts_if_api_did_not_start(monkeypatch):
     with pytest.raises(RuntimeError, match="Backend belum siap"):
         asyncio.run(server.serve(api, "fake", 8000, "key"))
     fake.assert_not_awaited()
-
-
-def test_downloader_retries_interrupted_stream(tmp_path, monkeypatch):
-    target = b"whole model"
-    monkeypatch.setattr(models, "FILES", {"sam.onnx": ("test", hashlib.sha256(target).hexdigest())})
-    monkeypatch.setattr(models.time, "sleep", lambda n: None)
-    attempts = []
-
-    class Stream:
-        def __enter__(self):
-            attempts.append(1)
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def raise_for_status(self):
-            pass
-
-        def iter_bytes(self, *args):
-            yield b"whole "
-            if len(attempts) == 1:
-                raise OSError("interrupted")
-            yield b"model"
-
-    monkeypatch.setattr(models.httpx, "stream", lambda *a, **kw: Stream())
-    models.download("sam.onnx", tmp_path)
-    assert (tmp_path / "sam.onnx").read_bytes() == target
-    models.download("sam.onnx", tmp_path)
-    assert len(attempts) == 2

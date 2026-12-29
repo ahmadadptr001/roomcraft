@@ -15,14 +15,19 @@ import {
 import { furniture, fitFurniture } from './furniture'
 import { roomShell, illuminate } from './room'
 import { dispose } from './shapes'
-import type { SparkRenderer, SplatMesh } from '@sparkjsdev/spark'
+import { fitMesh, loadMesh, releaseMesh, type RoomMesh } from './mesh'
+import { Walker, blocked, type Step } from './walk'
+import { framePerspective } from './perspective'
+export type MeshState = 'loading' | 'ready' | 'failed'
 
 interface Callbacks {
   select: (id: string | null) => void
-  move: (id: string, x: number, z: number) => void
+  move: (id: string, x: number, z: number, yaw?: number) => void
   zoom: (n: number) => void
   message: (s: string) => void
   hover: (s: string) => void
+  carry: (active: boolean) => void
+  meshState: (id: string, state: MeshState) => void
 }
 interface StageOptions {
   design: Design
@@ -37,9 +42,8 @@ interface Bundle {
   root: T.Group
   visual: T.Group
   key: string
-  splat?: SplatMesh
-  size?: T.Vector3
-  offset?: T.Vector3
+  model?: RoomMesh
+  download?: AbortController
 }
 type Action = 'move' | 'orbit' | 'pan' | 'measure' | 'click'
 type Gesture = {
@@ -69,11 +73,12 @@ export class Studio {
   dims: HTMLDivElement
   measureLabel: HTMLDivElement
   scene = new T.Scene()
-  camera = new T.OrthographicCamera(-5, 5, 5, -5, 0.01, 200)
+  plan = new T.OrthographicCamera(-5, 5, 5, -5, 0.01, 200)
+  perspective = new T.PerspectiveCamera(32, 1, 0.015, 200)
+  camera: T.PerspectiveCamera | T.OrthographicCamera = this.perspective
   renderer: T.WebGLRenderer
   light: T.DirectionalLight
   root?: ReturnType<typeof roomShell>
-  spark?: SparkRenderer
   map = new Map<string, Bundle>()
   raycaster = new T.Raycaster()
   resize: ResizeObserver
@@ -82,6 +87,11 @@ export class Studio {
   azimuth = 0.636
   elevation = 0.553
   pan = new T.Vector3()
+  eyes = new T.PerspectiveCamera(69, 1, 0.025, 90)
+  walker = new Walker()
+  private held?: { item: Item; distance: number }
+  private walkFrame = 0
+  private lastWalk = 0
   scale = 1
   frameWidth = 10
   viewWidth = 1
@@ -120,6 +130,7 @@ export class Studio {
     element.append(this.dims, this.measureLabel)
     this.light = illuminate(this.scene, 2048)
     this.scene.add(this.sel, this.meas)
+    window.addEventListener('blur', this.stopWalking)
     this.resize = new ResizeObserver(this.size)
     this.resize.observe(element)
     this.size()
@@ -147,49 +158,172 @@ export class Studio {
         this.renderer.render(this.scene, this.camera)
       })
   }
-  private async loadSplat(entry: Bundle, item: Item) {
+  private async attachMesh(entry: Bundle, item: Item) {
+    if (!item.mesh) return
+    const request = (entry.download = new AbortController())
+    this.callbacks.meshState(item.id, 'loading')
     try {
-      const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark')
-      if (this.disposed || this.map.get(item.id) !== entry) return
-      if (!this.spark) {
-        this.spark = new SparkRenderer({ renderer: this.renderer, onDirty: this.schedule })
-        this.scene.add(this.spark)
-      }
-      // The URL contains no extension, so explicitly tell Spark that the bytes contain a PLY.
-      const raw = await fetch('/api/assets/' + item.splat)
-      if (!raw.ok) throw new Error('asset')
-      const splat = new SplatMesh({
-        fileBytes: new Uint8Array(await raw.arrayBuffer()),
-        fileName: 'object.ply',
-      })
-      await splat.initialized
+      const model = await loadMesh(item.mesh, request.signal)
       if (this.disposed || this.map.get(item.id) !== entry) {
-        splat.dispose()
+        releaseMesh(model.pivot)
         return
       }
-      const box = splat.getBoundingBox(true)
-      entry.splat = splat
-      entry.size = box.getSize(new T.Vector3())
-      entry.offset = box.getCenter(new T.Vector3())
-      entry.offset.y = box.min.y
-      splat.userData.spark = true
-      splat.userData.release = () => splat.dispose()
-      entry.visual.visible = false
-      entry.root.add(splat)
-      this.fitSplat(entry, this.state.design.items.find((i) => i.id === item.id) ?? item)
+      entry.model = model
+      const current = this.state.design.items.find((i) => i.id === item.id) ?? item
+      fitMesh(model, current)
+      for (const part of entry.visual.children) part.visible = !!part.userData.pass
+      entry.root.add(model.pivot)
+      this.callbacks.meshState(item.id, 'ready')
       this.schedule()
     } catch {
-      if (!this.disposed) this.callbacks.message('Objek Idol gagal dimuat. Model katalog tetap tersedia.')
+      if (!this.disposed && this.map.get(item.id) === entry) {
+        this.callbacks.meshState(item.id, 'failed')
+        this.callbacks.message('Model ' + item.name + ' gagal dimuat. Tampilan sementara memakai katalog.')
+      }
+    } finally {
+      entry.download = undefined
     }
   }
-  private fitSplat(b: Bundle, item: Item) {
-    if (!(b.splat && b.offset && b.size)) return
-    const k = Math.max(item.w, item.h, item.d) / Math.max(0.001, b.size.x, b.size.y, b.size.z)
-    b.splat.scale.setScalar(k)
-    b.splat.position.copy(b.offset).multiplyScalar(-k)
+  private release(entry: Bundle) {
+    entry.download?.abort()
+    if (entry.model) releaseMesh(entry.model.pivot)
+    dispose(entry.root)
+  }
+  retryMesh(id: string) {
+    const item = this.state.design.items.find((i) => i.id === id)
+    const entry = this.map.get(id)
+    if (item?.mesh && entry && !entry.download && !entry.model) void this.attachMesh(entry, item)
+  }
+  private updateEyes() {
+    if (!this.root) return
+    for (const wall of this.root.panels) wall.panel.visible = true
+    this.root.cut.visible = false
+    this.dims.hidden = true
+    const eyes = this.eyes
+    this.camera = eyes
+    const { x, z, pitch, yaw } = this.walker
+    eyes.position.set(x, Math.min(1.58, this.state.design.room.height - 0.25), z)
+    eyes.rotation.set(pitch, yaw, 0, 'YXZ')
+    eyes.aspect = this.viewWidth / this.viewHeight
+    eyes.fov = eyes.aspect < 1 ? 83 : 69
+    eyes.updateProjectionMatrix()
+    eyes.updateMatrixWorld(true)
+    this.previewMove()
+    this.schedule()
+  }
+  private travel = (time: number) => {
+    this.walkFrame = 0
+    if (this.disposed || !this.walker.keys.size || this.state.view !== 'walk') return
+    const dt = (time - this.lastWalk) / 1000
+    this.lastWalk = time
+    this.walker.advance(dt, this.state.design, this.held?.item.id)
+    this.updateEyes()
+    this.walkFrame = requestAnimationFrame(this.travel)
+  }
+  step(key: Step, down: boolean) {
+    if (!down) {
+      this.walker.keys.delete(key)
+      return
+    }
+    if (this.state.view !== 'walk') return
+    this.walker.keys.add(key)
+    if (!this.walkFrame) {
+      this.lastWalk = performance.now()
+      this.walkFrame = requestAnimationFrame(this.travel)
+    }
+  }
+  stopWalking = () => {
+    this.walker.keys.clear()
+    if (this.walkFrame) cancelAnimationFrame(this.walkFrame)
+    this.walkFrame = 0
+  }
+  private previewMove() {
+    if (!this.held) return
+    const { item, distance } = this.held
+    const { x, z, yaw } = this.walker
+    const snap = (n: number) => (this.state.snap ? Math.round(n * 20) / 20 : round(n))
+    const next = bound(
+      { ...item, x: snap(x - Math.sin(yaw) * distance), z: snap(z - Math.cos(yaw) * distance) },
+      this.state.design.room,
+    )
+    this.held.item = next
+    const bundle = this.map.get(item.id)
+    if (!bundle) return
+    bundle.root.position.set(next.x, next.lift ?? 0, next.z)
+    bundle.root.rotation.y = next.yaw * rad
+    this.mark(next)
+    this.callbacks.hover(issues(next, this.state.design))
+  }
+  grab() {
+    if (this.state.view !== 'walk') return
+    if (this.held) {
+      const { item } = this.held
+      if (blocked(this.walker.x, this.walker.z, [item])) {
+        this.callbacks.message('Geser barang lebih jauh sebelum meletakkannya.')
+        return
+      }
+      this.held = undefined
+      this.callbacks.carry(false)
+      this.callbacks.hover('')
+      this.callbacks.move(item.id, item.x, item.z, item.yaw)
+      return
+    }
+    const chosen =
+      this.state.design.items.find((i) => i.id === this.state.selected) ??
+      this.pick(new T.Vector2(this.viewWidth / 2, this.viewHeight / 2))
+    if (!chosen) {
+      this.callbacks.message('Arahkan titik tengah ke furnitur atau klik barangnya.')
+      return
+    }
+    if (chosen.locked) {
+      this.callbacks.message('Buka kunci furnitur dulu.')
+      return
+    }
+    this.callbacks.select(chosen.id)
+    const near = Math.max(0.7, Math.hypot(chosen.w, chosen.d) / 2 + 0.32)
+    this.held = {
+      item: { ...chosen },
+      distance: Math.max(near, Math.min(2.2, Math.hypot(this.walker.x - chosen.x, this.walker.z - chosen.z))),
+    }
+    this.callbacks.carry(true)
+    this.previewMove()
+    this.schedule()
+  }
+  cancelGrab() {
+    if (!this.held) return
+    const current = this.state.design.items.find((i) => i.id === this.held!.item.id)
+    const bundle = this.map.get(this.held.item.id)
+    if (current && bundle) {
+      bundle.root.position.set(current.x, current.lift ?? 0, current.z)
+      bundle.root.rotation.y = current.yaw * rad
+    }
+    this.held = undefined
+    this.callbacks.carry(false)
+    this.callbacks.hover('')
+    this.mark(current)
+    this.schedule()
+  }
+  turnGrab() {
+    if (!this.held) return
+    this.held.item.yaw = (this.held.item.yaw + 90) % 360
+    this.previewMove()
+  }
+  reach(delta: number) {
+    if (!this.held) return
+    this.held.distance = clamp(
+      this.held.distance + delta,
+      0.45,
+      Math.hypot(this.state.design.room.width, this.state.design.room.depth),
+    )
+    this.previewMove()
   }
   update(next: StageOptions) {
     const previous = this.state
+    if (
+      this.held &&
+      (next.selected !== this.held.item.id || previous?.design !== next.design || next.view !== 'walk')
+    )
+      this.cancelGrab()
     this.state = next
     const { room, items } = next.design
     const changed = JSON.stringify(room) !== JSON.stringify(previous?.design.room)
@@ -214,14 +348,14 @@ export class Studio {
     }
     for (const [id, entry] of this.map)
       if (!items.some((i) => i.id === id)) {
-        dispose(entry.root)
+        this.release(entry)
         this.map.delete(id)
       }
     for (const i of items) {
       let b = this.map.get(i.id)
-      const key = i.kind + i.color + i.splat
+      const key = [i.kind, i.color, i.mesh].join('|')
       if (!b || b.key !== key) {
-        if (b) dispose(b.root)
+        if (b) this.release(b)
         const root = new T.Group(),
           visual = furniture(i)
         root.name = i.name
@@ -230,12 +364,23 @@ export class Studio {
         this.scene.add(root)
         b = { root, visual, key }
         this.map.set(i.id, b)
-        if (i.splat) void this.loadSplat(b, i)
+        if (i.mesh) void this.attachMesh(b, i)
       }
       fitFurniture(b.visual, i)
-      this.fitSplat(b, i)
-      b.root.position.set(i.x, 0, i.z)
+      if (b.model) fitMesh(b.model, i)
+      b.root.position.set(i.x, i.lift ?? 0, i.z)
       b.root.rotation.y = i.yaw * rad
+    }
+    const resized = previous?.design.room.width !== room.width || previous?.design.room.depth !== room.depth
+    if (
+      previous?.view !== next.view ||
+      resized ||
+      (next.view === 'walk' &&
+        previous?.design !== next.design &&
+        blocked(this.walker.x, this.walker.z, items))
+    ) {
+      this.stopWalking()
+      if (next.view === 'walk') this.walker.enter(next.design)
     }
     if (previous?.view !== next.view) {
       this.scale = 1
@@ -255,7 +400,7 @@ export class Studio {
     }
     this.sel.visible = true
     const hue = issues(i, this.state.design) ? 0xd65e34 : 0x008966
-    this.sel.position.set(i.x, 0, i.z)
+    this.sel.position.set(i.x, i.lift ?? 0, i.z)
     this.sel.rotation.y = i.yaw * rad
     this.schedule()
     const key = [i.w, i.d, i.kind, hue].join('|')
@@ -291,6 +436,11 @@ export class Studio {
     if (!this.state || !this.root) return
     const { room } = this.state.design,
       { width: w, depth: d, height: h } = room
+    this.root.interior.visible = this.state.view === 'walk'
+    if (this.state.view === 'walk') {
+      this.updateEyes()
+      return
+    }
     const isPlan = this.state.view === 'plan'
     const az = isPlan ? 0 : this.azimuth,
       el = isPlan ? Math.PI * 0.5 - 0.00001 : this.elevation
@@ -298,29 +448,45 @@ export class Studio {
     const right = new T.Vector3(Math.cos(az), 0, -Math.sin(az))
     const up = new T.Vector3().crossVectors(dir, right)
     const show = this.state.walls && !isPlan
-    this.root.front.visible = show && dir.z > -0.05
-    this.root.side.visible = show && dir.x > -0.05
+    for (const wall of this.root.panels) wall.panel.visible = show && wall.normal.dot(dir) > 0.005
     this.root.cut.visible = !show
-    const visibleHeight = show ? h : Math.max(0.03, ...this.state.design.items.map((i) => i.h))
-    const wide = Math.abs(right.x) * w + Math.abs(right.z) * d + 0.21
-    const tall = Math.abs(up.x) * w + Math.abs(up.z) * d + up.y * (isPlan ? 0 : visibleHeight) + 0.32
+    const visibleHeight = show
+      ? h
+      : Math.max(0.03, ...this.state.design.items.map((i) => (i.lift ?? 0) + i.h))
     const aspect = this.viewWidth / this.viewHeight
     const small = this.viewWidth < 610
     const usedW = small ? 0.915 : 0.86
     const usedH = small ? 0.716 : 0.773
-    const width = Math.max(wide / usedW, (tall * aspect) / usedH)
-    this.frameWidth = width / this.scale
-    const halfW = this.frameWidth * 0.5,
-      halfH = halfW / aspect
-    const focus = new T.Vector3(-0.054, isPlan ? 0 : visibleHeight * 0.46, -0.045).add(this.pan)
-    focus.addScaledVector(up, halfH * (small ? -0.01 : -0.024))
+    const focus = new T.Vector3(-0.054, 0, -0.045)
+    let distance = 49
+    if (isPlan) {
+      this.camera = this.plan
+      this.frameWidth = Math.max((w + 0.21) / usedW, ((d + 0.32) * aspect) / usedH) / this.scale
+      const halfW = this.frameWidth / 2,
+        halfH = halfW / aspect
+      Object.assign(this.plan, { left: -halfW, right: halfW, top: halfH, bottom: -halfH })
+    } else {
+      this.camera = this.perspective
+      this.perspective.zoom = this.scale
+      const frame = framePerspective(
+        this.perspective,
+        new T.Vector3(w + 0.21, visibleHeight + 0.24, d + 0.21),
+        dir,
+        right,
+        up,
+        aspect,
+        usedW,
+        usedH,
+      )
+      distance = frame.distance
+      this.frameWidth = frame.width / this.scale
+      focus.y = visibleHeight * 0.5 - 0.095
+      focus.add(frame.offset)
+    }
+    focus.add(this.pan).addScaledVector(up, (this.frameWidth / (2 * aspect)) * (small ? -0.01 : -0.024))
     const cam = this.camera
-    cam.position.copy(focus).addScaledVector(dir, 49)
+    cam.position.copy(focus).addScaledVector(dir, distance)
     cam.lookAt(focus)
-    cam.left = -halfW
-    cam.right = halfW
-    cam.top = halfH
-    cam.bottom = -halfH
     cam.updateProjectionMatrix()
     cam.updateMatrixWorld(true)
     this.dims.hidden = !this.state.dimensions
@@ -386,20 +552,23 @@ export class Studio {
       this.gesture = undefined
       return
     }
-    const pan = e.button !== 0 || e.shiftKey
+    const pan = this.state.view !== 'walk' && (e.button !== 0 || e.shiftKey)
     const hit = !pan && this.state.mode === 'select' ? this.pick(p) : undefined
     const object = hit ? { ...hit } : undefined
-    const action: Action = pan
-      ? 'pan'
-      : this.state.mode === 'ruler'
-        ? 'measure'
-        : object
-          ? object.locked
-            ? 'click'
-            : 'move'
-          : this.state.view === 'plan'
-            ? 'pan'
-            : 'orbit'
+    const action: Action =
+      this.state.view === 'walk'
+        ? 'orbit'
+        : pan
+          ? 'pan'
+          : this.state.mode === 'ruler'
+            ? 'measure'
+            : object
+              ? object.locked
+                ? 'click'
+                : 'move'
+              : this.state.view === 'plan'
+                ? 'pan'
+                : 'orbit'
     this.gesture = { start: p, last: p, point: this.location(p), action, object, moved: false }
     if (action !== 'measure') this.canvas.style.cursor = action === 'move' ? 'move' : 'grabbing'
   }
@@ -410,7 +579,8 @@ export class Studio {
       const other = [...this.activeTouches].find(([id]) => id !== e.pointerId)?.[1]
       const prev = this.activeTouches.get(e.pointerId)
       if (other && prev) {
-        this.zoom(p.distanceTo(other) / Math.max(1, prev.distanceTo(other)))
+        if (this.state.view === 'walk') this.reach((prev.distanceTo(other) - p.distanceTo(other)) * 0.006)
+        else this.zoom(p.distanceTo(other) / Math.max(1, prev.distanceTo(other)))
         this.activeTouches.set(e.pointerId, p)
       }
       return
@@ -423,7 +593,11 @@ export class Studio {
         if (this.m1 && !this.m2) this.measure(this.location(p))
       } else if (this.state.mode === 'select' && e.pointerType !== 'touch') {
         const hit = this.pick(p)
-        this.canvas.style.cursor = hit ? (hit.locked ? 'pointer' : 'move') : 'grab'
+        this.canvas.style.cursor = hit
+          ? hit.locked || this.state.view === 'walk'
+            ? 'pointer'
+            : 'move'
+          : 'grab'
       }
       return
     }
@@ -432,7 +606,10 @@ export class Studio {
     const dx = p.x - drag.last.x,
       dy = p.y - drag.last.y
     drag.last = p
-    if (drag.action === 'orbit') {
+    if (this.state.view === 'walk') {
+      this.walker.look(dx, dy)
+      this.updateEyes()
+    } else if (drag.action === 'orbit') {
       this.azimuth -= dx * 0.008
       this.elevation = clamp(this.elevation + dy * 0.007, 0.145, 1.515)
       this.adjust()
@@ -451,7 +628,7 @@ export class Studio {
         { ...item, x: snap(item.x + location.x - drag.point.x), z: snap(item.z + location.z - drag.point.z) },
         this.state.design.room,
       )
-      this.map.get(item.id)?.root.position.set(next.x, 0, next.z)
+      this.map.get(item.id)?.root.position.set(next.x, next.lift ?? 0, next.z)
       this.mark(next)
       this.callbacks.hover(
         issues(next, this.state.design) ||
@@ -472,6 +649,10 @@ export class Studio {
     const drag = this.gesture
     this.gesture = undefined
     if (!drag) return
+    if (this.state.view === 'walk' && this.held) {
+      if (!drag.moved && e.button === 0) this.grab()
+      return
+    }
     this.callbacks.hover('')
     if (drag.action === 'measure') {
       const cur = this.location(this.cursor(e))
@@ -493,7 +674,7 @@ export class Studio {
   }
   private resetGesture() {
     const i = this.gesture?.object
-    if (i) this.map.get(i.id)?.root.position.set(i.x, 0, i.z)
+    if (i) this.map.get(i.id)?.root.position.set(i.x, i.lift ?? 0, i.z)
     this.mark(this.state.design.items.find((i) => i.id === this.state.selected))
     this.callbacks.hover('')
     this.schedule()
@@ -505,6 +686,10 @@ export class Studio {
   }
   private wheel = (e: WheelEvent) => {
     e.preventDefault()
+    if (this.state.view === 'walk') {
+      this.reach(clamp(e.deltaY * 0.0025, -0.4, 0.4))
+      return
+    }
     this.zoom(Math.exp(clamp(-e.deltaY * 0.0014, -0.24, 0.24)))
   }
   zoom(factor: number) {
@@ -515,6 +700,7 @@ export class Studio {
   reset() {
     this.scale = 1
     this.pan.copy(zero)
+    if (this.state?.view === 'walk') this.walker.enter(this.state.design)
     this.azimuth = 0.636
     this.elevation = 0.553
     this.callbacks.zoom(100)
@@ -582,9 +768,12 @@ export class Studio {
     this.disposed = true
     if (this.frame) cancelAnimationFrame(this.frame)
     this.resize.disconnect()
+    this.stopWalking()
+    window.removeEventListener('blur', this.stopWalking)
+    for (const entry of this.map.values()) this.release(entry)
+    this.map.clear()
     dispose(this.scene)
     this.light.shadow.dispose()
-    this.spark?.dispose()
     this.renderer.dispose()
     this.canvas.remove()
     this.dims.remove()

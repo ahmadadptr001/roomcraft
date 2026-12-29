@@ -1,162 +1,129 @@
-"""Install the model files on ModelScope. Check cached files before fetching anything."""
+"""Fetch only the inference weights used by Roomcraft. Reuse complete local files."""
 
-import errno
-import hashlib
-import os
-import time
+import shutil
 from pathlib import Path
-
-import httpx
 
 from app.config import Settings
 
-ROOT = Path(__file__).resolve().parent
-MODEL_DIR = Path(os.getenv("ROOMCRAFT_MODELS", ROOT / ".cache" / "models"))
-SAM = "cstr/sam2.1-hiera-tiny-ONNX/resolve/12bdf0f712731bd0b52ccbff807683ce49b726b9"
-DEPTH = "isaacfx/depth-anything-3-small-onnx/resolve/63da72cf7c1a2065a1412cc213aa36de9b46b310"
-FILES = {
-    "encoder.onnx": (SAM, "4fda6e68561e27808cedffa8689749a622bba5f11ba66f4ca4e3a8a9f6360db5"),
-    "decoder.onnx": (SAM, "0ae944e08e55814c19afa4d143ef07b1a3dbad2decd77c15ec3ab220b9f57247"),
-    "depth-anything-3-small.onnx": (
-        DEPTH,
-        "b622801c69643a7e32fafbba4190b3c6de0a3f06b6d8cc566d4a582035003b65",
-    ),
-}
+
+def trellis_files():
+    files = {"pipeline.json": 4186}
+    for name, size in {
+        "shape_dec_next_dc_f16c32_fp16": 948490494,
+        "tex_dec_next_dc_f16c32_fp16": 948458812,
+        "slat_flow_img2shape_dit_1_3B_512_bf16": 2584574424,
+        "slat_flow_img2shape_dit_1_3B_1024_bf16": 2584574424,
+        "slat_flow_imgshape2tex_dit_1_3B_512_bf16": 2584672728,
+        "slat_flow_imgshape2tex_dit_1_3B_1024_bf16": 2584672728,
+    }.items():
+        files[f"ckpts/{name}.json"] = (
+            678 if name.startswith("shape_dec") else (705 if name.startswith("tex_dec") else 458)
+        )
+        files[f"ckpts/{name}.safetensors"] = size
+    return files
 
 
-def correct(path: Path, digest: str):
-    if not path.is_file():
-        return False
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest() == digest
-
-
-def download(name: str, target_dir=None):
-    base, digest = FILES[name]
-    target = (target_dir or MODEL_DIR) / name
-    if correct(target, digest):
-        print(name, "sudah siap")
-        return
-    part = target.with_suffix(".part")
-    for attempt in range(3):
-        try:
-            print("Mengunduh", name, flush=True)
-            with httpx.stream(
-                "GET", f"https://huggingface.co/{base}/{name}", follow_redirects=True, timeout=100
-            ) as response:
-                response.raise_for_status()
-                with part.open("wb") as f:
-                    for chunk in response.iter_bytes(1024 * 1024):
-                        f.write(chunk)
-            if not correct(part, digest):
-                raise ValueError("Berkas tidak cocok dengan SHA-256 model")
-            part.replace(target)
-            print(name, "terverifikasi", flush=True)
-            return
-        except (httpx.HTTPError, OSError, ValueError) as error:
-            part.unlink(missing_ok=True)
-            if isinstance(error, OSError) and error.errno in {errno.ENOSPC, errno.EACCES, errno.EROFS}:
-                raise RuntimeError(
-                    f"Tidak dapat menulis {target}. Periksa ruang dan izin penyimpanan."
-                ) from error
-            print("Unduhan gagal", name, type(error).__name__, flush=True)
-            if attempt == 2:
-                raise RuntimeError(f"Periksa jaringan dan ulangi unduhan {name}.") from None
-            time.sleep(2 * (attempt + 1))
-
-
-IDOL_REPOS = {
-    "idol": (
-        "speridlabs/idol",
-        "2731c2291fc65a797c5cb627a5e5526fc1490902",
-        {
-            "config.json": 1335,
-            "birefnet.safetensors": "44bbc97b041f879975d0d6d538b8e66a25eb04d1f49aab40697544cdd97eaa8e",
-            "decoder.safetensors": "9da4d7676bfcadb1c3fdfbff796e6257dadf82d26ec05be7717c79b2b13a1c4e",
-            "decoder_gs.safetensors": "3087eb8ee5763206a53e4078acf2a1bf382dab5147d407ec13a2cf39c04cc544",
-            "denoiser.safetensors": "ded2cacf671bf3978ebc62729087abdbd318ef4752e6805b4c9fc8ffa51fe716",
-        },
-    ),
+# The gated repositories come first, before multi-gigabyte public downloads.
+MODELS = {
+    "sam3": ("facebook/sam3", "3c879f39826c281e95690f02c7821c4de09afae7", {"sam3.pt": 3450062241}),
     "dinov3": (
-        "facebook/dinov3-vith16plus-pretrain-lvd1689m",
-        "c807c9eeea853df70aec4069e6f56b28ddc82acc",
+        "facebook/dinov3-vitl16-pretrain-lvd1689m",
+        "ea8dc2863c51be0a264bab82070e3e8836b02d51",
+        {"config.json": 745, "preprocessor_config.json": 585, "model.safetensors": 1212559808},
+    ),
+    "moge2": (
+        "microsoft/moge-2-vitl",
+        "5d29d9b5bfe84bf9bb6426e0222894818865d5a8",
+        {"model.pt": 1305030700},
+    ),
+    "mira": (
+        "Yang-Tian/Mira-Scene",
+        "e0bc99eec6ec6e2a22b81a8af1f323dd07dbdde6",
         {
-            "config.json": 744,
-            "model.safetensors": "3e1d4d18b9bfa9f28fad8e9de6a783f1313532d3460efa4cd0b12521d81d1a4d",
+            "pipeline/model_index.json": 688,
+            "pipeline/feature_extractor/preprocessor_config.json": 436,
+            "pipeline/image_encoder/config.json": 1178,
+            "pipeline/scheduler/scheduler_config.json": 504,
+            "pipeline/transformer/config.json": 981,
+            "pipeline/vae/config.json": 442,
+            "pipeline/image_encoder/model.safetensors": 1217539376,
+            "pipeline/transformer/diffusion_pytorch_model.safetensors": 4663285104,
+            "pipeline/vae/diffusion_pytorch_model.safetensors": 531892572,
         },
     ),
-    "flux2_vae": (
-        "black-forest-labs/FLUX.2-dev",
-        "e8af80c9dd820ab07ee4171d024f03e5c4b3024b",
-        {
-            "vae/config.json": 770,
-            "vae/diffusion_pytorch_model.safetensors": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5",
-        },
-    ),
+    "trellis2": ("microsoft/TRELLIS.2-4B", "af44b45f2e35a493886929c6d786e563ec68364d", trellis_files()),
 }
 
 
-def valid_file(path, expected):
-    if isinstance(expected, int):
-        return path.is_file() and path.stat().st_size == expected
-    return correct(path, expected)
+def missing_files(folder: Path, files):
+    return [
+        name
+        for name, size in files.items()
+        if not (folder / name).is_file() or (folder / name).stat().st_size != size
+    ]
 
 
-def download_idol(settings, fetch=None):
-    """Only fetch the gated image encoders needed by Idol, including just the VAE of FLUX.2."""
-    locations = {}
-    for key, (repo, revision, files) in IDOL_REPOS.items():
-        folder = settings.roomcraft_models / "idol" / key / revision
-        locations[key] = str(folder.resolve())
-        for name, expected in files.items():
-            path = folder / name
-            if valid_file(path, expected):
-                continue
-            if fetch is None:
-                from huggingface_hub import hf_hub_download
+def check_access(settings, missing, metadata, url):
+    """Check both gated files before committing to the first large transfer."""
+    denied = []
+    for key in ("sam3", "dinov3"):
+        if not missing.get(key):
+            continue
+        repo, revision, files = MODELS[key]
+        name = max(missing[key], key=files.get)
+        try:
+            metadata(
+                url(repo_id=repo, filename=name, revision=revision), token=settings.hf_token or None
+            )
+        except Exception:  # noqa: BLE001 - do not print signed download URLs or tokens
+            denied.append("https://huggingface.co/" + repo)
+    if denied:
+        raise RuntimeError(
+            "Akses model belum terverifikasi. Periksa koneksi, HF_TOKEN dan izin model di "
+            + " dan ".join(denied)
+        )
 
-                fetch = hf_hub_download
-            print(f"Mengunduh {repo}/{name}", flush=True)
+
+def prepare_models(settings: Settings, fetch=None):
+    root = settings.roomcraft_models.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    missing = {key: missing_files(root / key, files) for key, (_, _, files) in MODELS.items()}
+    total = sum(MODELS[key][2][path] for key, paths in missing.items() for path in paths)
+    if total:
+        print(f"Ukuran model yang belum lengkap {total / 2**30:.2f} GiB.", flush=True)
+        if shutil.disk_usage(root).free < total:
+            print("Ruang kosong mungkin tidak cukup. Periksa juga lokasi cache paket GPU.", flush=True)
+    else:
+        print("Seluruh bobot model sudah tersedia.", flush=True)
+        return
+    if fetch is None:
+        from huggingface_hub import get_hf_file_metadata, hf_hub_download, hf_hub_url
+
+        check_access(settings, missing, get_hf_file_metadata, hf_hub_url)
+
+        fetch = hf_hub_download
+    for key, (repo, revision, files) in MODELS.items():
+        dest = root / key
+        pending = missing[key]
+        print(repo, "· siap" if not pending else f"· mengunduh {len(pending)} berkas", flush=True)
+        for name in pending:
             try:
                 fetch(
                     repo_id=repo,
-                    filename=name,
                     revision=revision,
-                    local_dir=folder,
+                    filename=name,
                     token=settings.hf_token or None,
-                    force_download=path.exists(),
+                    local_dir=dest,
+                    force_download=(dest / name).exists(),
                 )
-            except (httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
+            except Exception:  # noqa: BLE001 - never echo authenticated Hub errors
+                hint = " Periksa HF_TOKEN dan hak akses model." if key in ("sam3", "dinov3") else ""
                 raise RuntimeError(
-                    f"Unduhan {repo}/{name} gagal ({type(exc).__name__}). "
-                    f"Periksa jaringan, ruang penyimpanan, dan akses HF_TOKEN ke https://huggingface.co/{repo}."
+                    f"Gagal mengunduh https://huggingface.co/{repo} · {name}.{hint}"
                 ) from None
-            if not valid_file(path, expected):
-                raise RuntimeError(f"Berkas {repo}/{name} tidak lolos pemeriksaan. Jalankan ulang.")
-        print(repo, "terverifikasi", flush=True)
-    return locations
-
-
-def prepare_models(settings: Settings, include_idol=True):
-    settings.roomcraft_models.mkdir(exist_ok=True, parents=True)
-    for name in FILES:
-        download(name, settings.roomcraft_models)
-    if include_idol and settings.roomcraft_idol != "off":
-        try:
-            return download_idol(settings)
-        except (ImportError, RuntimeError) as exc:
-            if settings.roomcraft_idol == "required":
-                raise
-            print(f"Idol belum aktif. {exc}", flush=True)
-    return None
+            if missing_files(dest, {name: files[name]}):
+                raise RuntimeError(f"Berkas {repo}/{name} belum lengkap. Jalankan kembali.")
 
 
 if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Siapkan model Roomcraft di backend.")
-    parser.add_argument(
-        "--vision-only", action="store_true", help="Hanya SAM dan Depth Anything 3 untuk pengujian CPU"
-    )
-    args = parser.parse_args()
-    prepare_models(Settings(), include_idol=not args.vision_only)
+    prepare_models(Settings())

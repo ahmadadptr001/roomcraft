@@ -17,7 +17,8 @@ export default defineConfig({
   webServer: [
     {
       cwd: backend,
-      command: python + ' -m uvicorn app.main:build_app --factory --host 127.0.0.1 --port 8099',
+      command:
+        python + ' -m uvicorn --app-dir tests browser_fixture:build --factory --host 127.0.0.1 --port 8099',
       url: apiURL + '/api/health',
       reuseExistingServer: false,
       env: {
@@ -26,7 +27,7 @@ export default defineConfig({
         ROOMCRAFT_DEVICE: 'cpu',
         ROOMCRAFT_SECURE_COOKIE: 'false',
         ROOMCRAFT_ACCESS_KEY: testKey,
-        ROOMCRAFT_IDOL: 'off',
+        ROOMCRAFT_MIRA: 'off',
         HF_TOKEN: '',
         GEMINI_API_KEY: '',
       },

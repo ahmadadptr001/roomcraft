@@ -16,16 +16,16 @@ Bentuk kursi ini paling mudah dikenali dari sandarannya yang melengkung. Empat k
 
 <br>
 
-### Rapikan pilihanmu
+### Periksa dari sisi lain
 
-Pilih kursi di daftar **Furnitur terpilih**. Jika satu kaki hilang, pilih **+ Area** dan ketuk kaki itu di foto. Jika bagian lantai ikut terpilih, gunakan **− Area** lalu ketuk bagian lantainya.
+Pilih kursi di daftar **Objek**. Buka tampilan **3D** dan putar pandangan untuk melihat sisi samping dan belakang. Bagian yang tertutup pada foto bisa berbeda dari kursi aslinya.
 
-Cek kembali tepi sandaran dan kedua lengan kursi sebelum melanjutkan.
+Kalau kursi tampak terlalu besar, cocokkan lebar, panjang, dan tingginya dengan ukuran asli.
 
 <br>
 
 <p align="center">
-  <a href="../app/README.md">← Pilih furnitur</a>
+  <a href="requirements/README.md">← Siapkan foto</a>
   &nbsp; · &nbsp;
   <a href="../../README.md">Roomcraft</a>
   &nbsp; · &nbsp;

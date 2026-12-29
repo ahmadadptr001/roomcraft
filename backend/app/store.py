@@ -74,7 +74,7 @@ class Store:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             for item in project.items:
-                for aid, kind in [(item.image, "mask"), (item.splat, "splat")]:
+                for aid, kind in [(item.image, "mask"), (item.splat, "splat"), (item.mesh, "mesh")]:
                     if (
                         aid
                         and not db.execute(
@@ -127,7 +127,7 @@ class Store:
         return self.base / row["id"], row["kind"]
 
     def clean(self, owner=None, age=86400):
-        """Keep referenced masks and splats. Source photos are short-lived staging files."""
+        """Keep referenced masks and models. Source photos are short-lived staging files."""
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             refs = set()
@@ -135,7 +135,7 @@ class Store:
                 "SELECT data FROM projects WHERE (? IS NULL OR owner=?)", (owner, owner)
             ):
                 for item in json.loads(row["data"])["items"]:
-                    refs.update((item.get("image"), item.get("splat")))
+                    refs.update((item.get("image"), item.get("splat"), item.get("mesh")))
             assets = db.execute(
                 "SELECT id FROM assets WHERE created<=? AND (? IS NULL OR owner=?)",
                 (int(time.time()) - age, owner, owner),
@@ -145,6 +145,15 @@ class Store:
                 if aid not in refs:
                     (self.base / aid).unlink(missing_ok=True)
                     db.execute("DELETE FROM assets WHERE id=?", (aid,))
+
+    def discard_generated(self, owner, ids):
+        """Roll back the private assets of an unpublished result."""
+        with self.db() as db:
+            for aid in ids:
+                if db.execute(
+                    "DELETE FROM assets WHERE id=? AND owner=? AND kind IN ('mask','mesh')", (aid, owner)
+                ).rowcount:
+                    (self.base / aid).unlink(missing_ok=True)
 
     def drop_source(self, owner, aid):
         with self.db() as db:

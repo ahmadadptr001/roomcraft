@@ -16,7 +16,7 @@ Kamu bisa menjelajahi prosesnya sebelum memotret kamar sendiri. Jadikan kursi co
 
 <br>
 
-Buka **Foto ke 3D**, pilih **Coba foto contoh**, lalu **Gunakan 5 penanda contoh**. Pilih kursi nomor lima untuk melihat bagian yang akan dibawa ke studio.
+Buka **Foto ke 3D**, pilih **Gunakan foto contoh**, lalu tinjau fotonya. Setelah memberi izin pemrosesan, pilih **Buat ruang 3D**. Cari kursi di daftar **Objek** saat ruangan siap.
 
 Kalau kamu ingin mencoba bentuk kursi yang lain, buka katalog setelah ruangan dibuat.
 

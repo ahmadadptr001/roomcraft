@@ -20,7 +20,7 @@ Gunakan tempat tidur sebagai patokan. Di daftar **Objek**, kunci posisinya agar 
 
 ### Dari ujung kasur ke sudut kanan
 
-Pilih kursi, lalu seret ke lantai kosong di sisi kanan kamar. Buka **Posisi & rotasi** dan sesuaikan sudutnya sampai kursi menghadap ke tengah ruangan.
+Di denah **2D**, pilih kursi lalu seret ke lantai kosong di sisi kanan kamar. Buka **Posisi & rotasi** dan sesuaikan sudutnya sampai kursi menghadap ke tengah ruangan.
 
 Kalau posisi pertama terasa lebih pas, pilih **Batalkan**. Coba lagi dengan jarak yang sedikit berbeda.
 

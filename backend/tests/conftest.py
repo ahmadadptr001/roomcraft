@@ -17,7 +17,7 @@ def settings(tmp_path):
         gemini_api_key="",
         roomcraft_access_key="",
         hf_token="",
-        roomcraft_idol="off",
+        roomcraft_mira="off",
     )
 
 

@@ -255,27 +255,31 @@ export function Help({ close }: { close: () => void }) {
           <Mouse size={18} /> Mengatur sudut pandang
         </h4>
         <p>
-          Seret area kosong untuk memutar kamera. Geser dengan tombol kanan atau Shift. Gulir atau cubit untuk
-          zoom. Dalam mode Ukur, pilih dua titik di lantai.
+          Di Jelajah, gunakan WASD atau tombol arah di layar dan seret untuk melihat sekeliling. Pilih barang,
+          tekan E untuk mengambil, lalu E lagi untuk meletakkannya. Di tampilan 3D, seret area kosong untuk
+          memutar kamera. Gunakan mode Ukur untuk memilih dua titik di lantai.
         </p>
         <h4>
           <ScanLine size={18} /> Memulai dari foto
         </h4>
         <p>
-          Tandai satu barang dari sudut paling jelas. Periksa potongan dan ukurannya. Posisi awal merupakan
-          perkiraan. Pakai ukuran asli sebelum memindahkan barang di kamar.
+          Pilih Foto ke 3D, lalu tambahkan satu hingga delapan foto ruangan yang sama. Isi ukuran ruangan jika
+          tahu. Setelah ruangan terbuka, periksa perkiraan ukuran dan posisi tiap barang sebelum menerapkannya
+          di rumah.
         </p>
         <h4>
           <Keyboard size={18} /> Pintasan keyboard
         </h4>
         <div className="keys">
           {[
+            ['Jalan', 'W A S D'],
+            ['Ambil / letakkan', 'E'],
             ['Pilih / kamera / ukur', 'V · H · M'],
             ['Putar objek 90°', 'R'],
             ['Duplikat', 'Ctrl + D'],
             ['Batalkan / ulangi', 'Ctrl + Z / Y'],
             ['Geser objek 5 cm', '← ↑ ↓ →'],
-            ['Pas ke layar', 'F'],
+            ['Atur ulang kamera', 'F'],
             ['Hapus objek', 'Delete'],
             ['Lepas pilihan', 'Esc'],
           ].map(([k, v]) => (

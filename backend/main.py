@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BIN = ROOT / ".cache" / "bin"
-VENV = ROOT / ".venv-a10"
+VENV = ROOT / ".venv-roomcraft"
 REQUIREMENTS = ROOT / "requirements.txt"
 
 UV_WHEEL = "https://files.pythonhosted.org/packages/93/22/dacc9a0bc8604187a1ba954a3aef8329e4104eb0af772d2c3c634893bd9b/uv-0.12.5-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
@@ -84,8 +84,6 @@ from importlib.metadata import version, PackageNotFoundError
 from pathlib import Path
 import sys
 for spec in Path(sys.argv[1]).read_text().splitlines():
-    if spec.startswith('idol @ '):
-        spec='idol==0.1.0'
     if '==' not in spec:
         continue
     package, pinned = spec.split('==', 1)
@@ -133,6 +131,11 @@ def main():
     parser.add_argument(
         "--prepare-only", action="store_true", help="Cek dependensi dan model tanpa membuka port"
     )
+    parser.add_argument(
+        "--sample",
+        action="store_true",
+        help="Uji GPU dengan foto contoh bawaan melalui Gemini tanpa menjalankan server.",
+    )
     options = parser.parse_args()
     if not 1024 <= options.port <= 65535:
         parser.error("Gunakan port 1024 sampai 65535.")
@@ -144,15 +147,18 @@ def main():
     print("Roomcraft · Memeriksa alat dan paket di A10…", flush=True)
     python = prepare_environment()
     cmd = [str(python), "-m", "app.server", "--port", str(options.port)]
-    if not options.no_tunnel:
+    if options.sample:
+        cmd = [str(python), "-m", "gpu.benchmark"]
+    elif not options.no_tunnel and not options.prepare_only:
         cmd.extend(["--cloudflared", ensure_tool("cloudflared")])
-    if options.prepare_only:
+    if options.prepare_only and not options.sample:
         cmd.append("--prepare-only")
     # Notebook images sometimes export the host Python path into every subprocess.
     env = os.environ.copy()
     for var in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
         env.pop(var, None)
     env["PYTHONNOUSERSITE"] = "1"
+    env["ROOMCRAFT_UV"] = ensure_tool("uv")
     os.execve(str(python), cmd, env)
 
 

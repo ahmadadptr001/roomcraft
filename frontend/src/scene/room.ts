@@ -1,5 +1,5 @@
 import * as T from 'three'
-import type { Room } from '../domain'
+import { openings, walls, wallFrame, type Room } from '../domain'
 import { batch, box, canvasTexture, cyl, group, mesh, rng, tint, type Parent } from './shapes'
 
 const trim = '#faf8f0'
@@ -182,8 +182,6 @@ export function roomShell(r: Room) {
     w = r.width,
     d = r.depth,
     h = r.height
-  const front = group(p, 0, 0, -d / 2)
-  const side = group(p, -w / 2, 0, 0, Math.PI * 0.5)
   const cut = group(p)
   const base = group(p)
   box(base, w + 0.18, 0.188, d + 0.18, -0.076, -0.105, -0.076, '#e3ddd2', 0.014)
@@ -195,50 +193,67 @@ export function roomShell(r: Room) {
     if (width <= 0.006 || height <= 0.006) return
     box(obj, width, height, 0.145, x, y + height / 2, -0.073, col)
   }
-  makeWall(front, w + 0.15, -0.075, 0, h, tint(r.wall, 0.95))
-  if (r.decor && h > 2.19 && w > 3.1) {
-    const k = Math.min(0.569, w * 0.119, (h - 1.4) * 0.58)
-    for (const side of [-1, 1])
-      painting(front, w * 0.121 + side * k * 0.616, Math.max(1.63, h * 0.681), 0.005, side === -1 ? 1 : 0, k)
-  }
-  box(front, w, 0.105, 0.026, 0, 0.053, 0.012, trim, 0.006)
-  box(side, d, 0.105, 0.026, 0, 0.053, 0.012, trim, 0.006)
-  if (r.window && d >= 2.6) {
-    const ww = Math.min(2.15, d * 0.455),
-      bottom = Math.min(h * 0.37, 0.949),
-      wh = Math.min(h - bottom - 0.315, 1.324)
-    const windowX = r.door ? Math.min(d * 0.117, 0.499) : 0
-    const start = windowX - ww / 2,
-      end = windowX + ww / 2
-    makeWall(side, d / 2 + start, (-d / 2 + start) / 2, 0, h, r.wall)
-    makeWall(side, d / 2 - end, (end + d / 2) / 2, 0, h, r.wall)
-    makeWall(side, ww, windowX, 0, bottom, r.wall)
-    makeWall(side, ww, windowX, bottom + wh, h - (wh + bottom), r.wall)
-    windowUnit(group(side, windowX, 0, 0), ww, bottom, wh)
-  } else makeWall(side, d, 0, 0, h, r.wall)
-  if (r.door) door(group(side, -d / 2 + 0.573, 0, 0.009), 0.842, Math.min(2.14, h - 0.112))
-  box(front, w + 0.156, 0.025, 0.159, -0.075, h + 0.003, -0.074, trim, 0.006)
-  box(side, d + 0.016, 0.025, 0.159, 0, h + 0.003, -0.074, trim, 0.006)
-  box(cut, w + 0.15, 0.055, 0.145, -0.075, 0.02, -d * 0.5 - 0.073, '#9da99e')
-  box(cut, 0.145, 0.055, d, -w * 0.5 - 0.073, 0.02, 0, '#9da99e')
-  if (r.door) {
-    const pts: T.Vector3[] = []
-    for (let i = 0; i <= 36; i++)
-      pts.push(
-        new T.Vector3(
-          -w / 2 + 0.84 * Math.sin((i * Math.PI) / 72),
-          0.036,
-          d / 2 - 0.15 - 0.84 * Math.cos((i * Math.PI) / 72),
-        ),
+  const openingsByType = openings(r)
+  const panels = walls.map((side) => {
+    const frame = wallFrame(r, side)
+    const angle = (frame.yaw * Math.PI) / 180
+    const panel = group(p, frame.x, 0, frame.z, angle)
+    const plan = group(cut, frame.x, 0, frame.z, angle)
+    const length = frame.length
+    const hasWindow = r.window && openingsByType.window.wall === side
+    const hasDoor = r.door && openingsByType.door.wall === side
+    const color = side === 'back' || side === 'front' ? tint(r.wall, 0.95) : r.wall
+    const edge = side === 'back' || side === 'front' ? 0.145 : 0
+    const half = length / 2 + edge
+    const { offset: wx, width: ww } = openingsByType.window
+    if (hasWindow) {
+      const bottom = Math.min(h * 0.37, 0.949),
+        wh = Math.min(h - bottom - 0.315, 1.324)
+      const start = wx - ww / 2,
+        end = wx + ww / 2
+      makeWall(panel, half + start, (-half + start) / 2, 0, h, color)
+      makeWall(panel, half - end, (end + half) / 2, 0, h, color)
+      makeWall(panel, ww, wx, 0, bottom, color)
+      makeWall(panel, ww, wx, bottom + wh, h - wh - bottom, color)
+      windowUnit(group(panel, wx, 0, 0), ww, bottom, wh)
+      box(plan, ww, 0.04, 0.08, wx, 0.062, -0.073, '#b0ddea')
+    } else makeWall(panel, half * 2, 0, 0, h, color)
+    box(panel, length, 0.105, 0.026, 0, 0.053, 0.012, trim, 0.006)
+    box(panel, half * 2, 0.025, 0.159, 0, h + 0.003, -0.074, trim, 0.006)
+    box(plan, half * 2, 0.055, 0.145, 0, 0.02, -0.073, '#9da99e')
+    if (hasDoor) {
+      const { offset, width } = openingsByType.door
+      door(group(panel, offset, 0, 0.009), width, Math.min(2.14, h - 0.112))
+      const hinge = offset - width / 2
+      const arc = Array.from(
+        { length: 37 },
+        (_, i) =>
+          new T.Vector3(
+            hinge + width * Math.cos((i * Math.PI) / 72),
+            0.036,
+            width * Math.sin((i * Math.PI) / 72),
+          ),
       )
-    const path = new T.Line(
-      new T.BufferGeometry().setFromPoints(pts),
-      new T.LineDashedMaterial({ color: 0x526958, dashSize: 0.05, gapSize: 0.032 }),
-    )
-    path.computeLineDistances()
-    cut.add(path)
-    box(cut, 0.86, 0.014, 0.034, -w / 2 + 0.42, 0.032, d / 2 - 0.15, '#788272')
-  }
+      const path = new T.Line(
+        new T.BufferGeometry().setFromPoints(arc),
+        new T.LineDashedMaterial({ color: 0x526958, dashSize: 0.05, gapSize: 0.032 }),
+      )
+      path.computeLineDistances()
+      plan.add(path)
+      box(plan, 0.034, 0.014, width, hinge, 0.032, width / 2, '#788272')
+    }
+    if (side === 'back' && r.decor && h > 2.19 && w > 3.1) {
+      const k = Math.min(0.569, w * 0.119, (h - 1.4) * 0.58)
+      for (const sign of [-1, 1]) {
+        const x = w * 0.121 + sign * k * 0.616
+        if (hasWindow && Math.abs(x - wx) < ww / 2 + k / 2 + 0.26) continue
+        if (hasDoor && Math.abs(x - openingsByType.door.offset) < 0.51 + k / 2) continue
+        painting(panel, x, Math.max(1.63, h * 0.681), 0.005, sign === -1 ? 1 : 0, k)
+      }
+    }
+    batch(panel)
+    return { panel, normal: new T.Vector3(Math.sin(angle), 0, Math.cos(angle)) }
+  })
   // Ground shadow around the cutaway. Drawn on a transparent plane so the editor grid remains visible.
   const shadowMap = canvasTexture(512, 512, (c) => {
     const d = c.createImageData(512, 512)
@@ -263,10 +278,21 @@ export function roomShell(r: Room) {
   shade.castShadow = false
   shade.userData.pass = true
   batch(base)
-  batch(front)
-  batch(side)
   batch(cut)
-  return { p, front, side, cut }
+  const interior = group(p)
+  box(interior, w + 0.32, 0.12, d + 0.32, 0, h + 0.06, 0, '#f9f7f0')
+  for (const sign of [-1, 1]) {
+    box(interior, w, 0.04, 0.04, 0, h - 0.02, sign * (d / 2 - 0.02), trim, 0.006)
+    box(interior, 0.04, 0.04, d, sign * (w / 2 - 0.02), h - 0.02, 0, trim, 0.006)
+  }
+  cyl(interior, 0.21, 0.21, 0.048, 0, h - 0.024, 0, '#d2cec3', 36)
+  cyl(interior, 0.195, 0.185, 0.032, 0, h - 0.056, 0, new T.MeshBasicMaterial({ color: '#fffced' }), 36)
+  batch(interior)
+  interior.traverse((o) => {
+    o.castShadow = false
+  })
+  interior.visible = false
+  return { p, panels, cut, interior }
 }
 export function illuminate(scene: T.Scene, quality = 1536) {
   const ambient = new T.HemisphereLight(0xfffcf5, 0xf3e7da, 1.89)

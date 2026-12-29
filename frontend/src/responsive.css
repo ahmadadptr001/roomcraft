@@ -413,12 +413,6 @@
   .wizard-foot .outline:first-child {
     margin-right: auto;
   }
-  .selection-area {
-    min-height: 165px;
-  }
-  .detected {
-    max-height: 155px;
-  }
   .example-photo img {
     width: 76px;
   }
@@ -430,9 +424,6 @@
   .text-field,
   .search input {
     font-size: 14px;
-  }
-  .detected .detection img {
-    height: 37px;
   }
 }
 @media (max-width: 390px) {

@@ -6,7 +6,6 @@ import os
 import re
 import secrets
 from contextlib import suppress
-from threading import Lock
 
 import uvicorn
 
@@ -16,35 +15,13 @@ PUBLIC_URL = re.compile(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloud
 
 
 def prepare(settings):
-    # Import torch first to load the same CUDA and cuDNN libraries for ONNX Runtime.
-    import torch
-
-    if not torch.cuda.is_available():
-        raise RuntimeError("CUDA belum siap. Pilih instance GPU A10 dan periksa nvidia-smi.")
-    device = torch.cuda.get_device_properties(0)
-    print(f"GPU {device.name} · {device.total_memory / 2**30:.1f} GiB", flush=True)
-
-    from download_models import prepare_models
-    from gpu.idol_service import IdolEngine
+    from gpu.setup import prepare_mira
 
     from .main import build_app
-    from .vision import Vision
 
-    paths = prepare_models(settings)
-    gate = Lock()
-    vision = Vision(settings, gate)
-    vision.warmup()
-    print("SAM 2.1 dan Depth Anything 3 siap di CUDA.", flush=True)
-    engine = None
-    if paths:
-        print("Memuat Idol di A10…", flush=True)
-        engine = IdolEngine(paths, gate)
-        print("Idol siap.", flush=True)
-    else:
-        print("Idol nonaktif. Studio dapat memakai katalog.", flush=True)
     if not settings.gemini_api_key:
-        print("GEMINI_API_KEY belum diisi. Mode tandai sendiri tersedia.", flush=True)
-    return build_app(settings, vision=vision, engine=engine)
+        print("GEMINI_API_KEY belum diisi. Impor foto perlu kunci Gemini.", flush=True)
+    return build_app(settings, engine=prepare_mira(settings))
 
 
 def tunnel_environment():

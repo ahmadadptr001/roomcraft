@@ -1,26 +1,24 @@
 <p align="center">
   <img src="../../frontend/public/roomcraft.svg" width="40" alt="">
   <br>
-  <strong>Roomcraft</strong> &nbsp; / &nbsp; Memilih furnitur
+  <strong>Roomcraft</strong> &nbsp; / &nbsp; Sudut pengambilan foto
 </p>
 
-# Satu kursi, satu penanda
+# Satu kursi dari beberapa sudut
 
-Kursi yang sama bisa muncul di dua foto. Pilih foto yang memperlihatkan sandaran, dudukan, dan kakinya paling jelas agar kamu cukup menandainya sekali.
+Pada foto depan, sandaran kursi menutupi sebagian lemari. Coba melangkah ke samping sampai tepi lemari dan kaki kursi terlihat jelas. Dua foto ini membantu Roomcraft mengenali kursi yang sama.
 
 <br>
 
 <p align="center">
-  <img src="../../galeri/penanda.webp" width="78%" alt="Lima penanda pada kamar contoh. Nomor lima mengelilingi kursi cokelat di sebelah kanan.">
+  <img src="../../galeri/foto.webp" width="100%" alt="Pratinjau foto kamar di Roomcraft sebelum pembuatan ruang 3D">
 </p>
 
 <br>
 
-### Temukan nomor lima
+### Beri patokan untuk skala
 
-Di kamar contoh, kotak hijau menandai kursi yang sedang dipilih. Angka di sudut kotak sesuai dengan urutan barang dalam daftar **Furnitur terpilih**.
-
-Untuk fotomu sendiri, pilih **Tandai sendiri**, tentukan jenis furnitur, lalu seret kotak mengelilingi barang. Mulai dari sudut atas dan akhiri sedikit di bawah kaki kursi.
+Buka **Ukuran ruangan** dan isi ukuran yang kamu tahu dalam meter. Biarkan kolom lain kosong. Setelah masuk studio, cocokkan ukuran kursi dengan yang kamu punya.
 
 <br>
 

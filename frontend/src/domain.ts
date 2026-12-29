@@ -33,6 +33,8 @@ export interface Item extends Omit<Model, 'category'> {
   locked: boolean
   image?: string
   splat?: string
+  mesh?: string
+  lift?: number
 }
 export interface Room {
   width: number
@@ -41,6 +43,10 @@ export interface Room {
   wall: string
   floor: string
   flooring: 'wood' | 'tile' | 'plain'
+  window_wall?: Wall
+  door_wall?: Wall
+  window_position?: number
+  door_position?: number
   window: boolean
   door: boolean
   decor: boolean
@@ -64,13 +70,11 @@ export interface Listing extends Stamp {
 }
 export interface Status {
   gemini: boolean
-  sam: boolean
-  depth: boolean
-  idol: boolean
+  mira: boolean
   device: string
 }
 export type Mode = 'orbit' | 'select' | 'ruler'
-export type View = 'plan' | 'space'
+export type View = 'plan' | 'space' | 'walk'
 
 const model = (
   kind: Kind,
@@ -166,6 +170,7 @@ function axes(i: Item) {
 }
 export function overlap(a: Item, b: Item, gap = 0.002) {
   if ((a.kind === 'rug') !== (b.kind === 'rug')) return false
+  if ((a.lift ?? 0) + a.h <= (b.lift ?? 0) + gap || (b.lift ?? 0) + b.h <= (a.lift ?? 0) + gap) return false
   const u = axes(a),
     v = axes(b)
   for (const [x, z] of [...u, ...v]) {
@@ -175,20 +180,89 @@ export function overlap(a: Item, b: Item, gap = 0.002) {
   }
   return true
 }
+// Coordinates run from left to right when facing each wall from inside the room.
+export const walls = ['back', 'left', 'front', 'right'] as const
+export type Wall = (typeof walls)[number]
+export function wallFrame(room: Room, side: Wall) {
+  const { width: w, depth: d } = room
+  switch (side) {
+    case 'back':
+      return { x: 0, z: -d / 2, length: w, yaw: 0 }
+    case 'left':
+      return { x: -w / 2, z: 0, length: d, yaw: 90 }
+    case 'front':
+      return { x: 0, z: d / 2, length: w, yaw: 180 }
+    case 'right':
+      return { x: w / 2, z: 0, length: d, yaw: 270 }
+  }
+}
+export function openings(room: Room) {
+  const doorWall = room.door_wall ?? 'left',
+    windowWall = room.window_wall ?? 'left'
+  const dl = wallFrame(room, doorWall).length,
+    wl = wallFrame(room, windowWall).length
+  const shared = room.window && room.door && doorWall === windowWall
+  const doorWidth = 0.842
+  const requestedDoor = room.door_position === undefined ? 0.573 : room.door_position * dl
+  let doorAt = clamp(requestedDoor, doorWidth / 2 + 0.1, dl - doorWidth / 2 - 0.1)
+  let start = 0.27,
+    end = wl - 0.27
+  const preferred =
+    room.window_position === undefined
+      ? wl / 2 + (shared ? Math.min(wl * 0.117, 0.499) : 0)
+      : room.window_position * wl
+  if (shared) {
+    // Keep room for the curtain and doorknob, including in narrow rooms.
+    const reserve = doorWidth / 2 + 0.25 + 0.48 + 0.27
+    const after = preferred >= doorAt
+    if (
+      (after && dl - doorAt >= reserve) ||
+      (doorAt < reserve && (dl - doorAt >= reserve || doorAt <= dl / 2))
+    ) {
+      doorAt = Math.min(doorAt, dl - reserve)
+      start = doorAt + doorWidth / 2 + 0.25
+    } else {
+      doorAt = Math.max(doorAt, reserve)
+      end = doorAt - doorWidth / 2 - 0.25
+    }
+  }
+  const width = Math.min(2.15, wl * 0.455, end - start)
+  return {
+    door: { wall: doorWall, offset: doorAt - dl / 2, width: doorWidth },
+    window: {
+      wall: windowWall,
+      offset: clamp(preferred, start + width / 2, end - width / 2) - wl / 2,
+      width,
+    },
+  }
+}
+function blocksDoor(item: Item, room: Room) {
+  if (!room.door || item.kind === 'rug') return false
+  const { door } = openings(room)
+  const { x, z, yaw } = wallFrame(room, door.wall)
+  const c = Math.cos((yaw * Math.PI) / 180),
+    s = Math.sin((yaw * Math.PI) / 180)
+  return overlap(item, {
+    ...item,
+    kind: 'custom',
+    yaw,
+    x: x + c * door.offset + (s * door.width) / 2,
+    z: z - s * door.offset + (c * door.width) / 2,
+    w: door.width,
+    d: door.width,
+    h: Math.min(2.14, room.height - 0.112),
+    lift: 0,
+  })
+}
+
 export function issues(item: Item, design: Design) {
   const { room } = design,
     { w, d } = footprint(item)
-  if (w > room.width + 0.001 || d > room.depth + 0.001 || item.h > room.height)
+  if (w > room.width + 0.001 || d > room.depth + 0.001 || item.h + (item.lift ?? 0) > room.height)
     return 'Ukuran melebihi ruangan'
   const other = design.items.find((b) => item.id !== b.id && overlap(item, b))
   if (other) return 'Bertumpuk dengan ' + other.name
-  if (
-    room.door &&
-    item.kind !== 'rug' &&
-    item.x - w / 2 < -room.width / 2 + 0.8 &&
-    item.z + d / 2 > room.depth / 2 - 1.0
-  )
-    return 'Menghalangi area pintu'
+  if (blocksDoor(item, room)) return 'Menghalangi area pintu'
   return ''
 }
 // Search outwards from the requested placement for the first vacant footprint.

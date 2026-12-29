@@ -1,756 +1,492 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft,
   ArrowRight,
   Box,
-  ChevronRight,
+  Camera,
+  Check,
   CloudUpload,
-  Images,
-  Layers,
+  ImagePlus,
   LoaderCircle,
-  ScanLine,
-  Sparkles,
-  Trash2,
-  X,
-  MousePointerClick,
+  RefreshCw,
   ShieldCheck,
+  TriangleAlert,
+  X,
 } from 'lucide-react'
 import {
   api,
-  asset,
   errorText,
-  type Box as Bounds,
-  type Detection,
-  type Photo,
-  type DepthReply,
-  type Point,
+  pendingJob,
+  rememberJob,
+  RequestError,
+  jobStats,
+  type Job,
+  type Measures,
 } from './api'
-import { catalog, clamp, models, uid, type Kind, type Status, type Design } from './domain'
-import { Modal, NumberField, Select } from './ui'
+import type { Status } from './domain'
+import { IconButton, Modal } from './ui'
 
-import { fromDetections, sampleMarkers, type Choice } from './photoLayout'
-type Draft = { photo: string; x: number; y: number; box?: Bounds }
-const kinds = catalog.map((c) => [c.kind, c.name] as [string, string])
-function rect(b: Bounds) {
-  return {
-    left: b[0] * 100 + '%',
-    top: b[1] * 100 + '%',
-    width: (b[2] - b[0]) * 100 + '%',
-    height: (b[3] - b[1]) * 100 + '%',
-  }
-}
-function at(e: PointerEvent) {
-  const r = e.currentTarget.getBoundingClientRect()
-  return { x: clamp((e.clientX - r.left) / r.width, 0, 1), y: clamp((e.clientY - r.top) / r.height, 0, 1) }
-}
-const order = (a: number, b: number) => [Math.min(a, b), Math.max(a, b)]
-const cutData = (obj: Choice) => (obj.points?.length ? undefined : obj.box)
+type PhotoFile = { file: File; preview: string }
+type Props = { close: () => void; finished: (job: Job) => Promise<void> }
+const fields = [
+  ['width', 'Lebar', '4.0'],
+  ['depth', 'Panjang', '5.0'],
+  ['height', 'Tinggi', '2.8'],
+] as const
+const accept = 'image/jpeg,image/png,image/webp'
+const sample = '/contoh-kamar.webp'
 
-export function PhotoWizard({ close, create }: { close: () => void; create: (d: Design) => Promise<void> }) {
+export function PhotoWizard({ close, finished }: Props) {
+  const [id, setId] = useState(pendingJob)
+  const [photos, setPhotos] = useState<PhotoFile[]>([])
+  const [name, setName] = useState('Kamar dari foto')
+  const [consent, setConsent] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [status, setStatus] = useState<Status>()
-  const [phase, setPhase] = useState<'add' | 'objects'>('add')
-  const [consent, agree] = useState(false)
-  const [photos, setPhotos] = useState<Photo[]>([])
-  const [sampleId, setSampleId] = useState('')
-  const onlySample = !!sampleId && photos.length === 1 && photos[0].id === sampleId
-  const [active, focus] = useState('')
-  const [name, rename] = useState('Kamar dari foto')
-  const [width, changeWidth] = useState(4),
-    [depth, changeDepth] = useState(3.5)
-  const [objects, assign] = useState<Choice[]>([])
-  const [draft, sketch] = useState<Draft>()
-  const [selected, pick] = useState('')
-  const [kind, type] = useState<Kind>('bed')
-  const [busy, loading] = useState(''),
-    [err, error] = useState('')
-  const [drag, setDrag] = useState(false)
-  const [projection, project] = useState<DepthReply>()
-  const [showDepth, toggleMap] = useState(false)
-  const [useIdol, idol] = useState(false)
-  const [useDepth, enableDepth] = useState(true)
-  const [tweak, refine] = useState<'new' | 'add' | 'remove'>('new')
+  const [statusError, setStatusError] = useState('')
+  const [refresh, check] = useState(0)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
   const files = useRef<HTMLInputElement>(null)
-  const cleanup = useRef(new Set<string>())
-  const image = photos.find((p) => p.id === active)
-  const selectedObject = objects.find((o) => o.id === selected)
-  const depthMap = projection?.views.find((o) => o.photo === active)?.map
-  const [dismiss, setDismiss] = useState(false)
-  const dialogClose = () => {
-    if (busy) return
-    if (photos.length && !dismiss) {
-      setDismiss(true)
-      return
-    }
-    close()
-  }
+  const camera = useRef<HTMLInputElement>(null)
+  const urls = useRef(new Set<string>())
+  const enabled = status?.mira && status.gemini
   useEffect(() => {
-    void api
+    if (id) return
+    let disposed = false
+    setStatus(undefined)
+    setStatusError('')
+    api
       .status()
-      .then(setStatus)
-      .catch((e) => error(errorText(e)))
+      .then((v) => {
+        if (!disposed) setStatus(v)
+      })
+      .catch((err) => {
+        if (!disposed) setStatusError(errorText(err))
+      })
     return () => {
-      for (const id of cleanup.current) void api.drop(id)
+      disposed = true
+    }
+  }, [refresh, id])
+  useEffect(() => {
+    const previews = urls.current
+    return () => {
+      previews.forEach((url) => URL.revokeObjectURL(url))
     }
   }, [])
-  function select(id: string) {
-    pick(id)
-    refine('new')
-    const o = objects.find((o) => o.id === id)
-    if (o) {
-      focus(o.photo)
-      type(o.kind)
-    }
-  }
-  function update(id: string, patch: Partial<Choice>) {
-    assign((all) => all.map((o) => (o.id === id ? { ...o, ...patch } : o)))
-  }
-  function resetProjection() {
-    if (projection) {
-      project(undefined)
-      toggleMap(false)
-    }
-  }
-  function removePhoto(id: string) {
-    const left = photos.filter((p) => p.id !== id)
-    setPhotos(left)
-    assign(objects.filter((o) => o.photo !== id))
-    if (active === id) focus(left[0]?.id || '')
-    void api.drop(id)
-    cleanup.current.delete(id)
-    resetProjection()
-  }
-  async function upload(input: File[], fromSample = false) {
-    if (!input.length || busy) return
-    error('')
-    if (input.length + photos.length > 8) {
-      error('Pilih maksimal 8 foto untuk satu ruangan.')
-      return
-    }
-    try {
-      loading('Menyiapkan foto…')
-      for (const file of input) {
-        if (file.size > 12 * 1024 * 1024) throw new Error('Ukuran maksimal 12 MB per foto.')
-        const data = await api.upload(file)
-        if (fromSample) setSampleId(data.id)
-        agree(false)
-        cleanup.current.add(data.id)
-        setPhotos((arr) => [...arr, data])
-        focus(data.id)
-      }
-      resetProjection()
-    } catch (e) {
-      error(errorText(e))
-    } finally {
-      loading('')
-      if (files.current) files.current.value = ''
-    }
-  }
-  async function sample() {
-    try {
-      loading('Membuka foto contoh…')
-      const r = await fetch('/contoh-kamar.webp')
-      if (!r.ok) throw new Error('Foto contoh belum dimuat.')
-      await upload([new File([await r.blob()], 'contoh-kamar.webp', { type: 'image/webp' })], true)
-    } catch (e) {
-      error(errorText(e))
-      loading('')
-    }
-  }
-  async function analyze(demo = false) {
-    if (!photos.length || (demo ? !onlySample : !consent)) return
-    error('')
-    loading(demo ? 'Menyiapkan penanda contoh…' : 'Gemini sedang mencari furnitur pada semua foto…')
-    try {
-      const items: Detection[] = demo
-        ? sampleMarkers(sampleId)
-        : (
-            await api.analyze(
-              photos.map((p) => p.id),
-              width,
-              depth,
-              consent,
-            )
-          ).items
-      const found: Choice[] = items.map((i) => ({ ...i, id: uid() }))
-      if (!found.length)
-        throw new Error('Belum ada furnitur terdeteksi. Pilih Tandai sendiri untuk melanjutkan.')
-      assign(found)
-      focus(found[0].photo)
-      pick(found[0].id)
-      type(found[0].kind)
-      refine('new')
-      resetProjection()
-      setPhase('objects')
-      if (status?.sam) {
-        // Keep one photo's embeddings hot while segmenting all its detections.
-        const ordered = [...found].sort((a, b) => a.photo.localeCompare(b.photo))
-        let failures = 0
-        for (const [n, object] of ordered.entries()) {
-          loading('SAM memisahkan ' + object.name + ' (' + (n + 1) + '/' + ordered.length + ')')
-          try {
-            const cut = await api.segment(object.photo, object.box)
-            update(object.id, { ...cut, color: object.color || cut.color })
-          } catch {
-            failures++
-          }
-        }
-        if (failures)
-          error(failures + ' objek belum terpotong. Koreksi dengan + Area atau hapus dan tandai ulang.')
-      }
-    } catch (e) {
-      error(errorText(e))
-    } finally {
-      loading('')
-    }
-  }
-  const start = (e: PointerEvent) => {
-    if (busy || !active || e.button !== 0 || showDepth) return
-    e.currentTarget.setPointerCapture(e.pointerId)
-    sketch({ photo: active, ...at(e) })
-  }
-  const move = (e: PointerEvent) => {
-    if (!draft || tweak !== 'new') return
-    const { x, y } = at(e)
-    const [x1, x2] = order(x, draft.x),
-      [y1, y2] = order(y, draft.y)
-    sketch({ ...draft, box: [x1, y1, x2, y2] })
-  }
-  const finish = async (e: PointerEvent) => {
-    if (!draft || busy) return
-    sketch(undefined)
-    error('')
-    const p = at(e)
-    const box =
-      draft.box && draft.box[2] - draft.box[0] > 0.012 && draft.box[3] - draft.box[1] > 0.012
-        ? draft.box
-        : undefined
-    if (objects.length >= 30 && tweak === 'new') {
-      error('Maksimal 30 potongan per impor.')
-      return
-    }
-    if (!status?.sam && !box) {
-      error('Buat kotak dengan menyeret kursor di sekeliling objek.')
-      return
-    }
-    try {
-      if (tweak !== 'new' && selectedObject) {
-        const pts: Point[] = [...(selectedObject.points ?? []), [p.x, p.y, tweak === 'add' ? 1 : 0]]
-        // The current bounding rectangle provides the positive prompt for a correction.
-        loading('Memperbaiki potongan…')
-        const cut = await api.segment(active, selectedObject.box, pts)
-        update(selectedObject.id, { ...cut, points: undefined, splat: undefined })
-        resetProjection()
-        return
-      }
-      const points: Point[] = box ? [] : [[p.x, p.y, 1]]
-      let res: { box: Bounds; mask?: string; color?: string }
-      if (status?.sam) {
-        loading('SAM sedang memisahkan objek…')
-        res = await api.segment(active, box, points)
-      } else if (box) res = { box }
-      else return
-      const id = uid()
-      const obj: Choice = {
-        id,
-        photo: active,
-        kind,
-        name: models[kind].name,
-        box: res.box,
-        mask: res.mask,
-        color: res.color,
-        points,
-      }
-      assign((prev) => [...prev, obj])
-      pick(id)
-      resetProjection()
-    } catch (e) {
-      error(errorText(e))
-    } finally {
-      loading('')
-    }
-  }
-  async function estimateDepth(choices: Choice[]) {
-    loading('Depth Anything 3 sedang menghitung jarak relatif…')
-    error('')
-    const result = await api.depth(
-      photos.map((p) => p.id),
-      choices.map(({ id, photo, box, position, dimensions }) => ({
-        id,
-        photo,
-        box,
-        position,
-        object_depth: dimensions?.[2],
-      })),
-      depth,
-    )
-    for (const view of result.views) cleanup.current.add(view.map)
-    project(result)
-    return result
-  }
-  async function runDepth() {
-    if (projection) {
-      toggleMap(!showDepth)
-      return
-    }
-    try {
-      await estimateDepth(objects)
-      toggleMap(true)
-    } catch (e) {
-      error(errorText(e))
-    } finally {
-      loading('')
-    }
-  }
-  async function build() {
-    if (!objects.length || busy) return
-    error('')
-    loading('Menyiapkan studio…')
-    const all = [...objects]
-    try {
-      for (let n = 0; n < all.length; n++) {
-        let o = all[n]
-        if (!o.mask && status?.sam) {
-          loading('Memotong ' + o.name + ' (' + (n + 1) + '/' + all.length + ')')
-          const cut = await api.segment(o.photo, cutData(o), o.points)
-          o = all[n] = { ...o, ...cut, color: o.color || cut.color }
-          assign([...all])
-        }
-        if (useIdol && status?.idol && o.mask && !o.splat) {
-          const { id } = await api.generate(o.mask, 65536)
-          while (true) {
-            const job = await api.job(id)
-            if (job.status === 'failed')
-              throw new Error('Idol belum berhasil. Coba lagi atau matikan Idol untuk memakai model katalog.')
-            if (job.splat) {
-              all[n] = { ...o, splat: job.splat }
-              assign([...all])
-              break
-            }
-            loading(
-              (job.status === 'queued' ? 'Antrean GPU' : 'Idol membentuk') +
-                ' · ' +
-                o.name +
-                ' (' +
-                (n + 1) +
-                '/' +
-                all.length +
-                ')',
-            )
-            await new Promise((r) => setTimeout(r, 1600))
-          }
-        }
-      }
-      const placement = useDepth && status?.depth ? (projection ?? (await estimateDepth(all))) : undefined
-      await create(fromDetections(all, name, width, depth, placement, onlySample))
-    } catch (e) {
-      error(errorText(e))
-    } finally {
-      loading('')
-    }
-  }
 
-  const strip = (
-    <div className="strip">
-      {photos.map((p, n) => (
-        <div className={p.id === active ? 'current' : ''} key={p.id}>
-          <button
-            disabled={!!busy}
-            onClick={() => {
-              focus(p.id)
-              pick('')
-              refine('new')
-            }}
-            aria-label={'Foto ' + (n + 1)}
-          >
-            <img src={asset(p.id)} alt={'Foto ' + (n + 1)} />
-          </button>
-          {phase === 'add' && (
-            <button
-              disabled={!!busy}
-              className="remove-pic"
-              aria-label={'Hapus foto ' + (n + 1)}
-              onClick={() => removePhoto(p.id)}
-            >
-              <X size={12} />
-            </button>
-          )}
-          {phase === 'objects' && <i>{objects.filter((o) => o.photo === p.id).length}</i>}
-        </div>
-      ))}
-    </div>
-  )
+  function add(incoming: File[]) {
+    if (!incoming.length) return
+    setError('')
+    if (photos.length + incoming.length > 8) return setError('Pilih maksimal 8 foto dari ruangan yang sama.')
+    for (const file of incoming) {
+      if (!accept.split(',').includes(file.type)) return setError('Gunakan foto JPG, PNG, atau WebP.')
+      if (file.size > 12 * 1024 * 1024) return setError('Ukuran maksimal 12 MB per foto.')
+      if (!file.size) return setError('Foto yang dipilih kosong.')
+    }
+    const next = incoming.map((file) => {
+      const preview = URL.createObjectURL(file)
+      urls.current.add(preview)
+      return { file, preview }
+    })
+    setPhotos((prev) => [...prev, ...next])
+  }
+  function remove(url: string) {
+    URL.revokeObjectURL(url)
+    urls.current.delete(url)
+    setPhotos((prev) => prev.filter((p) => p.preview !== url))
+    setError('')
+  }
+  async function example() {
+    setBusy('Memuat foto contoh')
+    try {
+      const result = await fetch(sample)
+      if (!result.ok) throw new Error('Foto contoh belum dimuat.')
+      add([new File([await result.blob()], 'contoh-kamar.webp', { type: 'image/webp' })])
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy('')
+    }
+  }
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (busy || !enabled || !consent || !photos.length || !name.trim()) return
+    const data = new FormData(e.currentTarget)
+    const measures: Measures = {}
+    for (const [key] of fields) {
+      const value = data.get(key)
+      if (value) measures[key] = Number(value)
+    }
+    const uploaded: string[] = []
+    setError('')
+    let submitting = false
+    try {
+      for (const { file } of photos) {
+        setBusy('Mengunggah foto ' + (uploaded.length + 1) + ' dari ' + photos.length)
+        uploaded.push((await api.upload(file)).id)
+      }
+      setBusy('Menyiapkan ruangan')
+      submitting = true
+      const task = await api.reconstruct(uploaded, name.trim(), measures, consent)
+      rememberJob(task.id)
+      setId(task.id)
+    } catch (err) {
+      // A lost response can still mean the server queued the job. Its inputs expire automatically.
+      if (!submitting || (err instanceof RequestError && err.code >= 400 && err.code < 500))
+        await Promise.all(uploaded.map(api.drop))
+      setError(errorText(err))
+    } finally {
+      setBusy('')
+    }
+  }
+  if (id)
+    return (
+      <Progress
+        id={id}
+        close={close}
+        finished={finished}
+        reset={() => {
+          rememberJob('')
+          setId('')
+          setError('')
+        }}
+      />
+    )
+  const missing =
+    status && [!status.gemini && 'Gemini', !status.mira && 'Mira-Scene'].filter(Boolean).join(' dan ')
   return (
-    <Modal title={phase === 'add' ? 'Buat ruangan dari foto' : 'Tandai furnitur'} close={dialogClose} wide>
-      {dismiss ? (
-        <div className="modal-body">
-          <p>Tutup impor dan hapus foto sumber dari sesi ini?</p>
-          <footer>
-            <button className="outline" onClick={() => setDismiss(false)}>
-              Lanjutkan impor
-            </button>
-            <button className="action" onClick={close}>
-              Tutup impor
-            </button>
-          </footer>
-        </div>
-      ) : (
-        <>
-          <div className="wizard">
-            {phase === 'add' ? (
-              <>
-                <div className="upload-area">
-                  <input
-                    ref={files}
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    multiple
-                    hidden
-                    onChange={(e) => void upload(Array.from(e.target.files ?? []))}
-                  />
-                  <button
-                    className={'dropzone ' + (drag ? 'highlight' : '')}
-                    disabled={!!busy || photos.length >= 8}
-                    onDragOver={(e) => {
-                      e.preventDefault()
-                      setDrag(true)
-                    }}
-                    onDragLeave={() => setDrag(false)}
-                    onDrop={(e) => {
-                      e.preventDefault()
-                      setDrag(false)
-                      void upload(Array.from(e.dataTransfer.files))
-                    }}
-                    onClick={() => files.current?.click()}
-                  >
-                    <span>
-                      <CloudUpload size={26} />
-                    </span>
-                    <b>{photos.length ? 'Tambahkan foto' : 'Pilih atau seret foto ke sini'}</b>
-                    <small>JPG, PNG, atau WebP · Maks. 12 MB per foto</small>
-                  </button>
-                  {photos.length > 0 ? (
-                    strip
-                  ) : (
-                    <button className="example-photo" onClick={() => void sample()} disabled={!!busy}>
-                      <img src="/contoh-kamar.webp" alt="Contoh kamar" />
-                      <span>
-                        <b>Coba foto contoh</b>
-                        <small>Pilih furnitur tanpa mengunggah foto sendiri</small>
-                      </span>
-                      <ChevronRight size={17} />
-                    </button>
-                  )}
-                  {onlySample && (
-                    <button
-                      disabled={!!busy || !status}
-                      className="outline"
-                      onClick={() => void analyze(true)}
-                    >
-                      <ScanLine size={17} />
-                      Gunakan 5 penanda contoh
-                    </button>
-                  )}
-                  <p className="privacy">
-                    <ShieldCheck size={17} />
-                    Foto disimpan sementara di server Roomcraft. Hanya analisis Gemini yang mengirim salinan
-                    foto ke Google. Hindari foto berisi data pribadi.
-                  </p>
-                </div>
-                <div className="import-config">
-                  <label className="field">
-                    Nama proyek
-                    <input
-                      className="text-field"
-                      value={name}
-                      maxLength={55}
-                      onChange={(e) => rename(e.target.value)}
-                    />
-                  </label>
-                  <div className="numbers">
-                    <NumberField
-                      label="Lebar"
-                      min={2}
-                      max={20}
-                      unit="m"
-                      step={0.01}
-                      value={width}
-                      onChange={changeWidth}
-                    />
-                    <NumberField
-                      label="Panjang"
-                      min={2}
-                      max={20}
-                      unit="m"
-                      step={0.01}
-                      value={depth}
-                      onChange={(value) => {
-                        changeDepth(value)
-                        resetProjection()
-                      }}
+    <Modal
+      title="Buat ruangan dari foto"
+      wide
+      close={() => {
+        if (!busy) close()
+      }}
+    >
+      <form onSubmit={submit}>
+        <div className="wizard">
+          <section
+            className="upload-area"
+            onDragOver={(e) => {
+              e.preventDefault()
+              setDragging(true)
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false)
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragging(false)
+              if (!busy) add([...e.dataTransfer.files])
+            }}
+          >
+            <input
+              ref={files}
+              aria-label="Pilih foto ruangan"
+              type="file"
+              multiple
+              accept={accept}
+              hidden
+              onChange={(e) => {
+                add([...(e.target.files ?? [])])
+                e.target.value = ''
+              }}
+            />
+            <input
+              ref={camera}
+              aria-label="Foto dengan kamera"
+              type="file"
+              capture="environment"
+              accept={accept}
+              hidden
+              onChange={(e) => {
+                add([...(e.target.files ?? [])])
+                e.target.value = ''
+              }}
+            />
+            {photos.length > 0 && (
+              <div className="photo-grid">
+                {photos.map(({ file, preview }, n) => (
+                  <div key={preview}>
+                    <img src={preview} alt={'Foto ' + (n + 1)} title={file.name} />
+                    <IconButton
+                      icon={X}
+                      label={'Hapus foto ' + (n + 1)}
+                      action={() => remove(preview)}
+                      disabled={!!busy}
                     />
                   </div>
-                  <p className="hint">
-                    Pilih 1–8 foto dengan sudut yang saling bertumpang tindih. Gunakan ukuran kamar asli
-                    sebagai acuan.
-                  </p>
-                  <h4>
-                    <Sparkles size={16} /> Analisis Gemini
-                  </h4>
-                  {status?.gemini ? (
-                    <label className="consent">
-                      <input type="checkbox" checked={consent} onChange={(e) => agree(e.target.checked)} />
-                      Saya setuju mengirim foto ini ke Google untuk mendeteksi furnitur.
-                    </label>
-                  ) : (
-                    <p className="hint">
-                      {status
-                        ? 'Kunci Gemini belum dikonfigurasi. Kamu tetap bisa menandai furnitur sendiri.'
-                        : 'Memeriksa layanan…'}
-                    </p>
-                  )}
-                  <div className="service-list">
-                    {[
-                      ['SAM', status?.sam],
-                      ['Depth Anything 3', status?.depth],
-                      ['Idol', status?.idol],
-                    ].map(([title, ready]) => (
-                      <span key={String(title)} className={ready ? 'ready' : ''}>
-                        <i />
-                        {title}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="pick-area">
-                  <div className="pick-head">
-                    <span>
-                      <Images size={16} />
-                      {photos.findIndex((p) => p.id === active) + 1} dari {photos.length} foto
-                    </span>
-                    {status?.depth && (
-                      <button
+                ))}
+              </div>
+            )}
+            {photos.length < 8 && (
+              <button
+                type="button"
+                className={'dropzone ' + (dragging ? 'highlight ' : '') + (photos.length ? 'compact' : '')}
+                onClick={() => files.current?.click()}
+                disabled={!!busy}
+              >
+                <span>{photos.length ? <ImagePlus size={20} /> : <CloudUpload size={24} />}</span>
+                <b>{photos.length ? 'Tambah sudut lain' : 'Pilih atau seret foto ke sini'}</b>
+                {!photos.length && <small>1–8 foto JPG, PNG, atau WebP · maks. 12 MB per foto</small>}
+              </button>
+            )}
+            {photos.length < 8 && (
+              <button
+                type="button"
+                className="outline take-photo"
+                onClick={() => camera.current?.click()}
+                disabled={!!busy}
+              >
+                <Camera size={16} /> Ambil foto
+              </button>
+            )}
+            {!photos.length && (
+              <button type="button" className="example-photo" disabled={!!busy} onClick={example}>
+                <img src={sample} alt="" />
+                <span>
+                  Gunakan foto contoh
+                  <br />
+                  <small>Kamar tidur</small>
+                </span>
+                <ArrowRight size={17} />
+              </button>
+            )}
+            <p className="hint">
+              Foto dari beberapa sudut dengan sebagian furnitur yang sama terlihat. Sertakan lantai dan
+              pertemuan dinding.
+            </p>
+          </section>
+          <section className="import-config">
+            <label className="field">
+              Nama proyek
+              <input
+                className="text-field"
+                required
+                maxLength={64}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={!!busy}
+              />
+            </label>
+            <details>
+              <summary>
+                Ukuran ruangan <small>Opsional</small>
+              </summary>
+              <div className="numbers">
+                {fields.map(([key, label, placeholder]) => (
+                  <label className="number-field" key={key}>
+                    {label}
+                    <div>
+                      <input
+                        aria-label={label + ' ruangan (m)'}
+                        name={key}
+                        type="number"
+                        step=".01"
+                        min="2"
+                        max={key === 'height' ? 6 : 20}
+                        placeholder={placeholder}
                         disabled={!!busy}
-                        className={'link ' + (showDepth ? 'selected' : '')}
-                        onClick={() => void runDepth()}
-                      >
-                        <Layers size={15} />
-                        {showDepth ? 'Lihat foto' : 'Peta kedalaman'}
-                      </button>
-                    )}
-                  </div>
-                  <div className="selection-area">
-                    {image && (
-                      <div
-                        className={'markable ' + (showDepth ? 'static' : '')}
-                        style={{
-                          aspectRatio: image.width + '/' + image.height,
-                          width: 'min(100%, ' + (image.width / image.height) * 340 + 'px)',
-                        }}
-                        onPointerDown={start}
-                        onPointerMove={move}
-                        onPointerUp={(e) => void finish(e)}
-                        onPointerCancel={() => sketch(undefined)}
-                        data-testid="photo-selection"
-                      >
-                        <img
-                          draggable={false}
-                          src={asset(showDepth && depthMap ? depthMap : active)}
-                          alt={showDepth ? 'Peta kedalaman relatif' : 'Foto ruangan aktif'}
-                        />
-                        {!showDepth &&
-                          objects.map(
-                            (o, n) =>
-                              o.photo === active && (
-                                <div
-                                  key={o.id}
-                                  className={'bounds ' + (o.id === selected ? 'current' : '')}
-                                  style={rect(o.box)}
-                                >
-                                  <span>{n + 1}</span>
-                                </div>
-                              ),
-                          )}
-                        {draft?.box && <div className="bounds drawing" style={rect(draft.box)} />}
-                      </div>
-                    )}
-                  </div>
-                  {strip}
-                  <p className="hint">
-                    {showDepth
-                      ? 'Warna terang berarti dekat, biru berarti jauh. Kedalaman dan posisi objek merupakan perkiraan.'
-                      : tweak !== 'new'
-                        ? 'Klik bagian yang ingin ' + (tweak === 'add' ? 'dimasukkan.' : 'dikeluarkan.')
-                        : status?.sam
-                          ? 'Klik satu barang atau seret kotak mengelilinginya. Pilih sudut terbaik sekali saja untuk setiap barang.'
-                          : 'Seret kotak di sekeliling objek untuk menandai posisinya.'}
-                  </p>
-                </div>
-                <div className="import-config choices">
-                  <label className="field">
-                    Jenis objek berikutnya
-                    <Select
-                      label="Jenis furnitur"
-                      value={kind}
-                      choices={kinds}
-                      update={(v) => {
-                        type(v as Kind)
-                        pick('')
-                        refine('new')
-                        toggleMap(false)
-                      }}
-                    />
-                  </label>
-                  <h4>
-                    Furnitur terpilih <span className="count">{objects.length}</span>
-                  </h4>
-                  <div className="detected">
-                    {!objects.length && <p className="hint">Hasil pilihan dari semua foto muncul di sini.</p>}
-                    {objects.map((o, i) => (
-                      <div key={o.id} className={'detection ' + (selected === o.id ? 'selected' : '')}>
-                        <button onClick={() => select(o.id)} disabled={!!busy}>
-                          <b>{i + 1}</b>
-                          {o.mask ? <img src={asset(o.mask)} alt="Potongan objek" /> : <Box size={19} />}
-                          <span>{o.name}</span>
-                        </button>
-                        <button
-                          disabled={!!busy}
-                          aria-label={'Buang ' + o.name}
-                          onClick={() => {
-                            assign(objects.filter((a) => a.id !== o.id))
-                            pick('')
-                            refine('new')
-                          }}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  {selectedObject && (
-                    <div className="correction">
-                      <Select
-                        value={selectedObject.kind}
-                        choices={kinds}
-                        label="Koreksi jenis objek"
-                        update={(v) =>
-                          update(selectedObject.id, { kind: v as Kind, name: models[v as Kind].name })
-                        }
                       />
-                      {status?.sam && (
-                        <div className="tweak">
-                          {(
-                            [
-                              ['new', 'Tandai baru'],
-                              ['add', '+ Area'],
-                              ['remove', '− Area'],
-                            ] as const
-                          ).map(([k, v]) => (
-                            <button
-                              disabled={!!busy}
-                              key={k}
-                              className={tweak === k ? 'selected' : ''}
-                              onClick={() => {
-                                toggleMap(false)
-                                refine(k)
-                              }}
-                            >
-                              {v}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                      m
                     </div>
-                  )}
-                  {status?.depth && (
-                    <label className="consent">
-                      <input
-                        type="checkbox"
-                        disabled={!!busy}
-                        checked={useDepth}
-                        onChange={(e) => enableDepth(e.target.checked)}
-                      />
-                      Perkirakan posisi dengan Depth Anything 3
-                    </label>
-                  )}
-                  {status?.idol && status.sam ? (
-                    <label className="consent">
-                      <input
-                        type="checkbox"
-                        disabled={!!busy}
-                        checked={useIdol}
-                        onChange={(e) => idol(e.target.checked)}
-                      />
-                      Buat model 3D dari potongan foto dengan Idol di A10
-                    </label>
-                  ) : (
-                    <p className="hint">
-                      Idol belum aktif. Studio memakai model katalog berdasarkan jenis yang dipilih. Ukuran
-                      dan posisi bisa dikoreksi.
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-          {err && (
-            <div role="alert" className="warn wizard-warn">
-              {err}
+                  </label>
+                ))}
+              </div>
+              <p className="hint">Isi ukuran yang diketahui agar skala lebih akurat.</p>
+            </details>
+            <div className="photo-explain">
+              <h4>
+                <Box size={16} /> Masuk dan tata ulang
+              </h4>
+              <p className="hint">
+                Roomcraft memperkirakan bentuk ruang dan membuat model 3D tiap furnitur yang dikenali. Kamu
+                bisa mengoreksi ukuran dan posisinya di studio.
+              </p>
             </div>
-          )}
-          <footer className="wizard-foot">
-            {busy ? (
-              <span className="working" role="status">
-                <LoaderCircle className="spin" size={18} />
-                {busy}
-              </span>
-            ) : phase === 'add' ? (
-              <>
-                <span className="photo-count">{photos.length} / 8 foto</span>
-                <button
-                  className={status?.gemini ? 'outline' : 'action'}
-                  disabled={!photos.length || !status}
-                  onClick={() => {
-                    setPhase('objects')
-                    error('')
-                  }}
-                >
-                  <MousePointerClick size={17} />
-                  Tandai sendiri
-                </button>
-                {status?.gemini && (
-                  <button
-                    disabled={!photos.length || !consent}
-                    className="action"
-                    onClick={() => void analyze()}
-                  >
-                    <ScanLine size={17} />
-                    Analisis Gemini
-                  </button>
+            {!enabled && (
+              <div className="photo-service" role="status">
+                {statusError || (missing ? missing + ' belum siap di backend.' : 'Memeriksa layanan…')}
+                {(statusError || missing) && (
+                  <IconButton icon={RefreshCw} label="Periksa lagi" action={() => check((v) => v + 1)} />
                 )}
-              </>
-            ) : (
-              <>
-                <button
-                  className="outline"
-                  onClick={() => {
-                    setPhase('add')
-                    error('')
-                  }}
-                >
-                  <ArrowLeft size={15} />
-                  Kembali
-                </button>
-                <button className="action" disabled={objects.length === 0} onClick={() => void build()}>
-                  Buat studio ({objects.length})<ArrowRight size={15} />
-                </button>
-              </>
+              </div>
             )}
-          </footer>
-        </>
-      )}
+            <label className="consent">
+              <input
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => setConsent(e.target.checked)}
+                disabled={!!busy}
+              />
+              <span>
+                Saya setuju foto dikirim ke server Roomcraft dan Google Gemini untuk memahami ruangan.
+              </span>
+            </label>
+          </section>
+        </div>
+        {error && (
+          <p role="alert" className="wizard-warn">
+            <TriangleAlert size={16} />
+            {error}
+          </p>
+        )}
+        <footer className="wizard-foot">
+          {busy ? (
+            <span className="working" role="status">
+              <LoaderCircle size={17} className="spin" />
+              {busy}
+            </span>
+          ) : (
+            <span className="photo-count">
+              <ShieldCheck size={16} /> {photos.length} dari 8 foto dipilih
+            </span>
+          )}
+          <button className="outline" type="button" disabled={!!busy} onClick={close}>
+            Batal
+          </button>
+          <button
+            className="action"
+            type="submit"
+            disabled={!!busy || !enabled || !consent || !photos.length || !name.trim()}
+          >
+            Buat ruang 3D <ArrowRight size={15} />
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  )
+}
+
+function Progress({ id, finished, close, reset }: Props & { id: string; reset: () => void }) {
+  const [job, setJob] = useState<Job>()
+  const [error, setError] = useState('')
+  const [lost, setLost] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [retry, refresh] = useState(0)
+  const complete = useRef(finished)
+  complete.current = finished
+  const terminal = lost || job?.status === 'failed' || job?.status === 'cancelled'
+  useEffect(() => {
+    let active = true
+    let timer = 0
+    async function poll() {
+      try {
+        const result = await api.job(id)
+        if (!active) return
+        setJob(result)
+        if (result.status === 'ready') {
+          await complete.current(result)
+          rememberJob('')
+        } else if (result.status === 'running' || result.status === 'queued') {
+          timer = window.setTimeout(poll, 1300)
+        } else {
+          rememberJob('')
+        }
+      } catch (err) {
+        if (!active) return
+        if (err instanceof RequestError && err.code === 404) {
+          rememberJob('')
+          setLost(true)
+        }
+        setError(errorText(err))
+      }
+    }
+    void poll()
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [id, retry])
+  async function cancel() {
+    setStopping(true)
+    try {
+      await api.cancel(id)
+    } catch (err) {
+      setError(errorText(err))
+      setStopping(false)
+    }
+  }
+  const stats = job && jobStats(job)
+  const ready = job?.status === 'ready'
+  const alert = error || job?.error
+  return (
+    <Modal title="Progres ruang 3D" close={close}>
+      <div className="modal-body reconstruction">
+        <div className="stage-heading" role="status">
+          {terminal || alert ? (
+            <TriangleAlert size={20} />
+          ) : ready ? (
+            <Check size={20} />
+          ) : (
+            <LoaderCircle className="spin" size={19} />
+          )}
+          <b>
+            {terminal
+              ? job?.status === 'cancelled'
+                ? 'Pembuatan dibatalkan'
+                : 'Ruangan belum selesai'
+              : ready
+                ? 'Membuka studio…'
+                : stopping
+                  ? 'Menghentikan proses…'
+                  : job?.stage || 'Memeriksa progres…'}
+          </b>
+          <span>{job?.progress ?? 0}%</span>
+        </div>
+        <progress max={100} value={job?.progress ?? 0} aria-label="Progres" />
+        <div className="job-stats">
+          <span>Durasi {stats?.duration ?? '—'}</span>
+          <span title="Sampel penggunaan seluruh GPU di server">Puncak VRAM {stats?.vram ?? '—'}</span>
+        </div>
+        {alert ? (
+          <p role="alert" className="wizard-warn">
+            {alert}
+          </p>
+        ) : (
+          !terminal && (
+            <p className="hint">
+              Kamu bisa menutup panel ini dan kembali lewat Progres 3D. Ruangan akan tersimpan di Proyek
+              setelah selesai.
+            </p>
+          )
+        )}
+        <footer>
+          {terminal ? (
+            <>
+              <button className="outline" onClick={close}>
+                Tutup
+              </button>
+              <button className="action" onClick={reset}>
+                Kembali ke foto
+              </button>
+            </>
+          ) : alert ? (
+            <>
+              <button className="outline" onClick={close}>
+                Tutup
+              </button>
+              <button
+                className="action"
+                onClick={() => {
+                  setError('')
+                  refresh((n) => n + 1)
+                }}
+              >
+                Coba lagi
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="outline" disabled={stopping || ready} onClick={cancel}>
+                Batalkan proses
+              </button>
+              <button className="action" onClick={close}>
+                Lanjut di latar
+              </button>
+            </>
+          )}
+        </footer>
+      </div>
     </Modal>
   )
 }

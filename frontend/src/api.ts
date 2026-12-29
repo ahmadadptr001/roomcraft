@@ -1,38 +1,38 @@
-import type { Design, Listing, Project, Stamp, Status, Kind } from './domain'
-export type Box = [number, number, number, number]
-export type Point = [number, number, 0 | 1]
+import type { Design, Listing, Project, Stamp, Status } from './domain'
 export type Photo = { id: string; width: number; height: number }
-export type Detection = {
-  name: string
-  kind: Kind
-  photo: string
-  box: Box
-  position?: [number, number]
-  dimensions?: [number, number, number]
-  color?: string
-  yaw?: number
-}
-export type Cut = { box: Box; mask: string; score: number; color: string }
-export type DepthReply = {
-  views: { photo: string; map: string }[]
-  placements: Record<string, [number, number]>
-}
+export type Measures = { width?: number; depth?: number; height?: number }
 export type Job = {
   id: string
-  status: 'queued' | 'running' | 'ready' | 'failed'
-  splat?: string
+  status: 'queued' | 'running' | 'ready' | 'failed' | 'cancelled'
   error?: string
-  metrics?: { allocated_mib?: number; reserved_mib?: number; duration_ms?: number }
+  stage: string
+  progress: number
+  peak_mib: number
+  duration_ms: number
+  project_id?: string
+  count?: number
+  warnings?: string[]
 }
-export function jobSummary(job: Job) {
-  const { allocated_mib, duration_ms } = job.metrics ?? {}
-  return allocated_mib && duration_ms
-    ? ' · ' +
-        (duration_ms / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 }) +
-        ' dtk · ' +
-        (allocated_mib / 1024).toLocaleString('id-ID', { maximumFractionDigits: 2 }) +
-        ' GiB tensor'
-    : ''
+const jobKey = 'roomcraft.mira.job'
+export function jobStats(job: Job) {
+  const seconds = Math.floor(job.duration_ms / 1000)
+  return {
+    duration: Math.floor(seconds / 60) + ' mnt ' + String(seconds % 60).padStart(2, '0') + ' dtk',
+    vram: job.peak_mib ? (job.peak_mib / 1024).toFixed(1) + ' GiB' : '—',
+  }
+}
+export function pendingJob() {
+  try {
+    return sessionStorage.getItem(jobKey) ?? ''
+  } catch {
+    return ''
+  }
+}
+export function rememberJob(id: string) {
+  try {
+    if (id) sessionStorage.setItem(jobKey, id)
+    else sessionStorage.removeItem(jobKey)
+  } catch {}
 }
 export class RequestError extends Error {
   constructor(
@@ -76,15 +76,8 @@ export const api = {
     return request<Photo>('/photos', 'POST', f)
   },
   drop: (id: string) => request('/assets/' + id, 'DELETE').catch(() => undefined),
-  analyze: (photos: string[], width: number, depth: number, consent: boolean) =>
-    request<{ items: Detection[] }>('/analyze', 'POST', { photos, width, depth, consent }),
-  segment: (photo: string, box?: Box, points?: Point[]) =>
-    request<Cut>('/segment', 'POST', { photo, box, points }),
-  depth: (
-    photos: string[],
-    objects: { id: string; photo: string; box: Box; position?: [number, number]; object_depth?: number }[],
-    roomDepth: number,
-  ) => request<DepthReply>('/depth', 'POST', { photos, objects, room_depth: roomDepth }),
-  generate: (mask: string, detail: number) => request<{ id: string }>('/generate', 'POST', { mask, detail }),
-  job: (id: string) => request<Job>('/jobs/' + id),
+  reconstruct: (photos: string[], name: string, measures: Measures, consent: boolean) =>
+    request<{ id: string }>('/reconstruct', 'POST', { photos, name, ...measures, consent }),
+  job: (id: string) => request<Job>('/jobs/' + encodeURIComponent(id)),
+  cancel: (id: string) => request('/jobs/' + encodeURIComponent(id), 'DELETE'),
 }

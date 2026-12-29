@@ -22,6 +22,8 @@ Dari samping, kursi di ujung kasur terlihat pas. Dari atas, kamu bisa melihat se
 
 <br>
 
+**Di Jelajah**, berdirilah di dekat tempat tidur. Coba lewati kursi sambil menghadap jendela. Gunakan tombol arah di layar atau **W A S D**.
+
 **Di denah 2D**, pilih **Ukur jarak**. Tentukan dua titik di lantai pada bagian jalur yang paling sempit. Ulangi di susunan kedua.
 
 **Di tampilan 3D**, putar pandangan dengan menyeret area kosong. Lihat apakah sandaran kursi menghalangi pandangan dari tempat tidur ke jendela.

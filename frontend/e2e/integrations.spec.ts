@@ -1,193 +1,148 @@
-import { expect, test, type Page } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import path from 'node:path'
 
-const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const sample = path.resolve('public/contoh-kamar.webp')
-
-// A test-only 3DGS file with the same property order used by Idol's save_ply.
-// Its magenta splats are easy to identify separately from all catalog colors.
-function splats() {
-  const props = [
-    'x',
-    'y',
-    'z',
-    'nx',
-    'ny',
-    'nz',
-    'f_dc_0',
-    'f_dc_1',
-    'f_dc_2',
-    'opacity',
-    'scale_0',
-    'scale_1',
-    'scale_2',
-    'rot_0',
-    'rot_1',
-    'rot_2',
-    'rot_3',
-  ]
-  const count = 9 ** 3
-  const lines = [
-    'ply',
-    'format binary_little_endian 1.0',
-    'element vertex ' + count,
-    ...props.map((k) => 'property float ' + k),
-    'end_header',
-    '',
-  ]
-  const binary = Buffer.alloc(count * props.length * 4)
-  let offset = 0
-  for (let x = -4; x <= 4; x++)
-    for (let y = -4; y <= 4; y++)
-      for (let z = -4; z <= 4; z++) {
-        const fields = [
-          x * 0.1,
-          y * 0.1,
-          z * 0.1,
-          0,
-          0,
-          0,
-          1.7,
-          -1.7,
-          1.7,
-          4,
-          -2.65,
-          -2.65,
-          -2.65,
-          1,
-          0,
-          0,
-          0,
-        ]
-        for (const f of fields) offset = binary.writeFloatLE(f, offset)
-      }
-  return Buffer.concat([Buffer.from(lines.join('\n')), binary])
+async function photo(page: Page) {
+  await page.goto('/')
+  await expect(page.locator('.save-state')).toContainText('Tersimpan')
+  await button(page, 'Foto ke 3D').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+}
+async function magentaPixels(page: Page) {
+  return page.locator('canvas').evaluate((el: HTMLCanvasElement) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 256
+    canvas.height = 160
+    const context = canvas.getContext('2d')!
+    context.drawImage(el, 0, 0, canvas.width, canvas.height)
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+    let count = 0
+    for (let n = 0; n < pixels.length; n += 4)
+      if (pixels[n] > 190 && pixels[n + 1] < 75 && pixels[n + 2] > 190) count++
+    return count
+  })
 }
 
-test('Spark draws a synthetic binary Idol-compatible PLY and releases it', async ({ page }) => {
+test('consent, two views, GLB rendering, first-person grab, undo and persistence', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (err) => errors.push(err.message))
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') errors.push(msg.text().slice(0, 380))
+  const uploads: string[] = []
+  page.on('response', async (res) => {
+    if (res.url().endsWith('/api/photos') && res.status() === 201) uploads.push((await res.json()).id)
   })
-  const design = {
-    name: 'Splat',
-    room: { width: 4, depth: 3, height: 2.8, wall: '#ffffff', floor: '#ededdd' },
-    items: [],
-  }
-  const stamp = await (await page.request.post('/api/projects', { data: design })).json()
-  await page.route('**/api/projects/' + stamp.id, async (route) => {
-    if (route.request().method() !== 'GET') return route.continue()
-    const response = await route.fetch()
-    await route.fulfill({
-      response,
-      json: {
-        ...(await response.json()),
-        items: [
-          {
-            name: 'Model uji',
-            id: 's1',
-            kind: 'custom',
-            w: 1,
-            h: 1,
-            d: 1,
-            x: 0,
-            z: 0,
-            yaw: 0,
-            color: '#afaabb',
-            splat: 'stub',
-            locked: false,
-          },
-        ],
-      },
-    })
-  })
-  await page.route('**/api/assets/stub', (route) =>
-    route.fulfill({ contentType: 'application/octet-stream', body: splats() }),
-  )
-  await page.goto('/')
-  await expect(button(page, 'Buka proyek')).toHaveText('Splat')
-  const magenta = () =>
-    page.locator('canvas').evaluate((c) => {
-      const source = c as HTMLCanvasElement
-      const copy = document.createElement('canvas')
-      copy.width = 300
-      copy.height = 220
-      const gl = copy.getContext('2d')!
-      gl.drawImage(source, 0, 0, 300, 220)
-      const pixels = gl.getImageData(0, 0, 300, 220).data
-      let n = 0
-      for (let i = 0; i < pixels.length; i += 4)
-        if (pixels[i] > 180 && pixels[i + 1] < 80 && pixels[i + 2] > 180) n++
-      return n
-    })
-  try {
-    await expect.poll(magenta, { timeout: 30000 }).toBeGreaterThan(50)
-    await button(page, 'Objek').click()
-    await page.getByText('Model uji', { exact: true }).click()
-    await button(page, 'Pakai model katalog').click()
-    await expect.poll(magenta).toBe(0)
-    expect(errors).toEqual([])
-  } catch (e) {
-    console.error(errors, await page.locator('.toast').allTextContents())
-    throw e
-  }
-})
-
-test('five explicit example prompts, segmentation previews and estimated layout', async ({ page }) => {
-  await page.goto('/')
-  await expect(page.locator('.save-state')).toContainText('Tersimpan')
-  const status = await (await page.request.get('/api/status')).json()
-  test.skip(!status.sam || !status.depth, 'Run download_models.py first')
-  await button(page, 'Foto ke 3D').click()
+  await photo(page)
   await page.locator('.example-photo').click()
-  await button(page, 'Gunakan 5 penanda contoh').click()
-  await expect(page.getByAltText('Potongan objek')).toHaveCount(5, { timeout: 45000 })
-  await button(page, 'Peta kedalaman').click()
-  await expect(page.getByAltText('Peta kedalaman relatif')).toBeVisible()
-  await button(page, 'Lihat foto').click()
-  await button(page, 'Buat studio (5)').click()
-  await expect(page.locator('.sidebar .object-row')).toHaveCount(5)
-  await expect(button(page, 'Buka proyek')).toHaveText('Kamar dari foto')
+  await expect(page.locator('.photo-grid img')).toHaveCount(1)
+  await page.getByLabel('Pilih foto ruangan').setInputFiles(sample)
+  await expect(page.locator('.photo-grid img')).toHaveCount(2)
+  await page.getByLabel('Nama proyek').fill('Ruang belajar')
+  await page.locator('summary').click()
+  await page.getByLabel('Lebar ruangan (m)').fill('5.8')
+  expect(uploads).toHaveLength(0)
+  const create = button(page, 'Buat ruang 3D')
+  await expect(create).toBeDisabled()
+  await page.getByRole('checkbox').check()
+  const submitted = page.waitForRequest((r) => r.url().endsWith('/api/reconstruct'))
+  await create.click()
+  const body = (await submitted).postDataJSON()
+  expect(body).toMatchObject({ name: 'Ruang belajar', consent: true, width: 5.8 })
+  expect(body.photos).toHaveLength(2)
+  await expect(button(page, 'Buka proyek')).toHaveText('Ruang belajar')
+  await expect(button(page, 'Jelajah')).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => magentaPixels(page)).toBeGreaterThan(500)
+  await button(page, 'Objek').click()
+  await page.getByText('Hasil dari foto', { exact: true }).click()
+  await expect(page.locator('.job-result')).toContainText('15.1 GiB')
+  await button(page, 'Objek').click()
+  const before = await magentaPixels(page)
+  await page.keyboard.down('w')
+  try {
+    await expect.poll(() => magentaPixels(page)).toBeGreaterThan(before + 100)
+  } finally {
+    await page.keyboard.up('w')
+  }
+  await button(page, 'Kembali ke posisi awal (F)').click()
+  expect(uploads).toHaveLength(2)
+  for (const aid of uploads) expect((await page.request.get('/api/assets/' + aid)).status()).toBe(404)
+  await page.keyboard.press('e')
+  await expect(button(page, 'Letakkan E')).toBeVisible()
+  await page.keyboard.press('r')
+  await page.keyboard.press('Escape')
+  const inspector = page.locator('.inspector')
+  await expect(inspector).toContainText('Mira-Scene')
+  await button(page, 'Posisi & rotasi').click()
+  await expect(inspector.getByLabel('Sudut')).toHaveValue('0')
+  await button(page, 'Pindahkan E').click()
+  await button(page, 'Putar barang (R)').click()
+  await button(page, 'Dekatkan').click()
+  await button(page, 'Letakkan E').click()
+  await button(page, 'Posisi & rotasi').click()
+  await expect(inspector.getByLabel('Sudut')).toHaveValue('90')
+  await page.keyboard.press('Control+z')
+  await expect(inspector.getByLabel('Sudut')).toHaveValue('0')
+  await page.keyboard.press('Control+y')
+  await inspector.getByLabel('Elevasi').fill('25')
+  await inspector.getByLabel('Elevasi').press('Enter')
+  await expect(page.locator('.save-state')).toContainText('Tersimpan')
+  await button(page, '2D').click()
+  await expect.poll(() => magentaPixels(page)).toBeGreaterThan(30)
+  await button(page, '3D').click()
+  await expect.poll(() => magentaPixels(page)).toBeGreaterThan(30)
+  await page.reload()
+  await expect(button(page, 'Buka proyek')).toHaveText('Ruang belajar')
+  await expect.poll(() => magentaPixels(page)).toBeGreaterThan(500)
+  await button(page, 'Objek').click()
+  await expect(page.locator('.sidebar .object-row')).toHaveCount(2)
+  await page.getByText('Kursi foto', { exact: true }).click()
+  await button(page, 'Posisi & rotasi').click()
+  await expect(inspector.getByLabel('Elevasi')).toHaveValue('25')
+  await expect(inspector.getByLabel('Sudut')).toHaveValue('90')
+  expect(errors).toEqual([])
 })
 
-test('simulated Gemini on two uploads waits for consent and shows one merged detection', async ({ page }) => {
-  let calls = 0
+test('GPU unavailable, limit on uploads, retry and clear', async ({ page }) => {
   await page.route('**/api/status', (route) =>
-    route.fulfill({ json: { gemini: true, sam: false, depth: false, idol: false, device: 'cpu' } }),
+    route.fulfill({ json: { gemini: true, mira: false, device: 'cpu' } }),
   )
-  await page.route('**/api/analyze', (route) => {
-    const data = route.request().postDataJSON()
-    expect(data.photos).toHaveLength(2)
-    expect(data.consent).toBe(true)
-    calls++
-    return route.fulfill({
-      json: {
-        items: [
-          {
-            kind: 'chair',
-            name: 'Kursi uji',
-            photo: data.photos[1],
-            box: [0.74, 0.49, 0.995, 0.91],
-            position: [0.68, 0.75],
-          },
-        ],
-      },
-    })
-  })
-  await page.goto('/')
-  await expect(page.locator('.save-state')).toContainText('Tersimpan')
-  await button(page, 'Foto ke 3D').click()
-  await page.locator('input[type=file]').setInputFiles([sample, sample])
-  await expect(button(page, 'Foto 2')).toBeVisible()
-  await expect(button(page, 'Gunakan 5 penanda contoh')).toHaveCount(0)
-  await expect(button(page, 'Analisis Gemini')).toBeDisabled()
-  expect(calls).toBe(0)
+  await photo(page)
+  await expect(page.getByRole('dialog')).toContainText('Mira-Scene belum siap')
+  const input = page.getByLabel('Pilih foto ruangan')
+  await input.setInputFiles(Array(9).fill(sample))
+  await expect(page.getByRole('alert')).toContainText('maksimal 8 foto')
+  await input.setInputFiles(sample)
   await page.getByRole('checkbox').check()
-  await button(page, 'Analisis Gemini').click()
-  await expect(page.getByText('Kursi uji', { exact: true })).toBeVisible()
-  await expect(page.locator('.pick-head')).toContainText('2 dari 2 foto')
-  expect(calls).toBe(1)
-  await button(page, 'Buat studio (1)').click()
-  await expect(page.locator('.sidebar .object-row')).toHaveCount(1)
+  await expect(button(page, 'Buat ruang 3D')).toBeDisabled()
+  await page.unroute('**/api/status')
+  await button(page, 'Periksa lagi').click()
+  await expect(button(page, 'Buat ruang 3D')).toBeEnabled()
+  await button(page, 'Hapus foto 1').click()
+  await expect(button(page, 'Buat ruang 3D')).toBeDisabled()
+})
+
+test('job progress survives closing and refreshing, then handles cancellation', async ({ page }) => {
+  let cancelled = false
+  const task = { id: 'task', stage: 'Menyusun furnitur', progress: 65, peak_mib: 18944, duration_ms: 90000 }
+  await page.route('**/api/reconstruct', (route) => route.fulfill({ json: { id: task.id } }))
+  await page.route('**/api/jobs/task', (route) => {
+    if (route.request().method() === 'DELETE') cancelled = true
+    return route.fulfill({ json: { ...task, status: cancelled ? 'cancelled' : 'running' } })
+  })
+  await photo(page)
+  await page.getByLabel('Pilih foto ruangan').setInputFiles(sample)
+  await page.getByRole('checkbox').check()
+  await button(page, 'Buat ruang 3D').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('18.5 GiB')
+  await button(page, 'Lanjut di latar').click()
+  await expect(dialog).toHaveCount(0)
+  await button(page, 'Progres 3D').click()
+  await expect(dialog).toContainText('Menyusun furnitur')
+  await page.reload()
+  await expect(dialog).toContainText('Menyusun furnitur')
+  await button(page, 'Batalkan proses').click()
+  await expect(dialog).toContainText('Pembuatan dibatalkan')
+  expect(cancelled).toBeTruthy()
+  await button(page, 'Tutup').click()
+  await expect(button(page, 'Foto ke 3D')).toBeVisible()
 })

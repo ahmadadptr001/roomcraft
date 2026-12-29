@@ -10,7 +10,15 @@
 
 ## Kalau kursinya pindah, masih ada ruang untuk lewat?
 
-Saya membuat **Roomcraft** untuk menjawab pertanyaan seperti ini sebelum mengangkat satu pun barang. Dari foto kamar, kamu bisa mencoba posisi furnitur di layar, melihatnya dari atas, lalu memilih susunan yang paling nyaman untuk keseharianmu.
+Saya membuat **Roomcraft** untuk menjawab pertanyaan seperti ini sebelum mengangkat satu pun barang. Mulai dari foto kamar, lalu masuk ke ruang 3D dan coba berjalan dari tempat tidur ke jendela. Geser kursinya, putar sedikit, dan lewati jalur yang sama sekali lagi.
+
+<br>
+
+<p align="center">
+  <img src="galeri/jelajah.webp" width="100%" alt="Jelajah di kamar contoh Roomcraft, menghadap tempat tidur dan meja kerja">
+  <br>
+  <em>Mode Jelajah di kamar contoh yang ditata dengan katalog Roomcraft.</em>
+</p>
 
 <br>
 
@@ -30,19 +38,19 @@ Saya membuat **Roomcraft** untuk menjawab pertanyaan seperti ini sebelum mengang
 
 **01　Kenali kamarmu**
 
-Ambil foto dari beberapa sudut. Masukkan ukuran kamar, lalu tandai setiap barang sekali saja dari sudut yang paling jelas.
+Pilih **Foto ke 3D** dan tambahkan 1–8 foto dari kamar yang sama. Masukkan ukuran asli kalau tahu. Roomcraft memperkirakan bentuk kamar dan memisahkan furnitur yang dikenali agar bisa kamu tata satu per satu.
 
 <br>
 
 **02　Coba satu perubahan**
 
-Simpan susunan awal. Di salinan proyek, geser kursi dari ujung tempat tidur ke sudut kanan. Putar sedikit sampai menghadap ke tengah kamar.
+Buka salinan proyek di **Jelajah**. Pilih kursinya, tekan **Pindahkan**, lalu berjalanlah ke sisi kanan tempat tidur. Putar kursinya dan pilih **Letakkan**.
 
 <br>
 
-**03　Lihat dari dua sudut**
+**03　Periksa ruang gerak**
 
-Gunakan denah **2D** untuk memeriksa jalur ke lemari. Kembali ke **3D** untuk melihat suasananya. Jika sudah cocok, simpan gambar sebagai panduan menata kamar.
+Gunakan denah **2D** untuk mengukur jalur ke lemari. Di **3D**, lihat seluruh kamar dari luar. Periksa kembali ukuran furnitur di rumah sebelum menggeser barang besar, lalu unduh gambar susunan pilihanmu.
 
 <br>
 

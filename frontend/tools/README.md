@@ -18,6 +18,11 @@ Simpan gambar yang bisa kamu pakai saat mulai menggeser barang. Pilih tampilan s
 
 <br>
 
+**Jelajah untuk membayangkan suasana**<br>
+Ambil sudut pandang dari dekat pintu, lalu pilih **Ekspor** untuk menyimpan apa yang akan kamu lihat saat masuk.
+
+<br>
+
 **Denah untuk posisi**<br>
 Buka **2D → Ekspor → Unduh PNG**. Gunakan letak tempat tidur dan lemari sebagai acuan saat memindahkan kursi.
 

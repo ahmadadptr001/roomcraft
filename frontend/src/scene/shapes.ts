@@ -180,10 +180,6 @@ export function shadow(p: Parent, w: number, d: number, x = 0, z = 0, opacity = 
 }
 export function dispose(root: T.Object3D) {
   root.traverse((o) => {
-    if (o.userData.spark) {
-      o.userData.release?.()
-      return
-    }
     if (o instanceof T.Mesh || o instanceof T.Line || o instanceof T.Sprite) {
       if (!(o instanceof T.Sprite)) o.geometry?.dispose()
       const mats = Array.isArray(o.material) ? o.material : [o.material]

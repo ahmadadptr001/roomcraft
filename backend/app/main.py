@@ -9,19 +9,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import gemini
 from .config import Settings
-from .idol import Queue
-from .schema import Analysis, DepthRequest, Generation, Project, ProjectUpdate, Segment
+from .jobs import SceneQueue
+from .schema import Project, ProjectUpdate, Reconstruction
 from .store import Store
-from .vision import Vision, sanitize
+from .vision import sanitize
 
 
-def build_app(settings: Settings | None = None, *, vision=None, engine=None):
+def build_app(settings: Settings | None = None, *, engine=None):
     settings = settings or Settings()
     store = Store(settings.roomcraft_data)
-    vision = vision or Vision(settings)
-    idol = Queue(store, engine)
+    queue = SceneQueue(settings, store, engine)
     access = settings.roomcraft_access_key
 
     async def purge_staged():
@@ -38,17 +36,16 @@ def build_app(settings: Settings | None = None, *, vision=None, engine=None):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
-            idol.pool.shutdown(wait=False, cancel_futures=True)
+            queue.close()
 
     api = FastAPI(
         title="Roomcraft",
-        version="0.2.0",
+        version="0.3.0",
         lifespan=lifespan,
         openapi_url=None if access else "/openapi.json",
     )
-    api.state.vision = vision
     api.state.store = store
-    api.state.idol = idol
+    api.state.queue = queue
 
     @api.middleware("http")
     async def workspace(request: Request, call_next):
@@ -91,7 +88,8 @@ def build_app(settings: Settings | None = None, *, vision=None, engine=None):
     @api.exception_handler(RequestValidationError)
     async def invalid(request, exc):
         return JSONResponse(
-            {"detail": "Isian belum valid. Periksa nama, ukuran, atau area pilihan."}, status_code=422
+            {"detail": "Isian belum valid. Periksa nama, ukuran, atau foto yang dipilih."},
+            status_code=422,
         )
 
     @api.get("/api/health")
@@ -100,7 +98,11 @@ def build_app(settings: Settings | None = None, *, vision=None, engine=None):
 
     @api.get("/api/status")
     def status():
-        return {**vision.status(), "gemini": bool(settings.gemini_api_key), "idol": idol.ready()}
+        return {
+            "device": settings.roomcraft_device,
+            "gemini": bool(settings.gemini_api_key),
+            "mira": engine is not None,
+        }
 
     @api.get("/api/projects")
     def projects(request: Request):
@@ -140,6 +142,7 @@ def build_app(settings: Settings | None = None, *, vision=None, engine=None):
             media_type={
                 "photo": "image/jpeg",
                 "mask": "image/png",
+                "mesh": "model/gltf-binary",
                 "depth": "image/png",
                 "splat": "application/octet-stream",
             }[kind],
@@ -150,30 +153,16 @@ def build_app(settings: Settings | None = None, *, vision=None, engine=None):
         store.drop_source(request.state.owner, aid)
         return {"ok": True}
 
-    @api.post("/api/analyze")
-    def analyze(request: Request, data: Analysis):
-        paths = [store.asset(request.state.owner, id, "photo")[0] for id in data.photos]
-        return gemini.analyze(settings, data, paths)
-
-    @api.post("/api/segment")
-    def segment(request: Request, data: Segment):
-        owner = request.state.owner
-        file, _ = store.asset(owner, data.photo, "photo")
-        raw, box, score, color = vision.segment(data, file)
-        return {"mask": store.add_asset(owner, "mask", raw), "box": box, "score": score, "color": color}
-
-    @api.post("/api/depth")
-    def depth(request: Request, data: DepthRequest):
-        owner = request.state.owner
-        paths = [store.asset(owner, id, "photo")[0] for id in data.photos]
-        return vision.depth(data, paths, lambda image: store.add_asset(owner, "depth", image))
-
-    @api.post("/api/generate", status_code=202)
-    def generate(request: Request, data: Generation):
-        return idol.submit(request.state.owner, data)
+    @api.post("/api/reconstruct", status_code=202)
+    def reconstruct(request: Request, data: Reconstruction):
+        return queue.submit(request.state.owner, data)
 
     @api.get("/api/jobs/{jid}")
     def progress(request: Request, jid: str):
-        return idol.status(request.state.owner, jid)
+        return queue.status(request.state.owner, jid)
+
+    @api.delete("/api/jobs/{jid}")
+    def cancel(request: Request, jid: str):
+        return queue.cancel(request.state.owner, jid)
 
     return api

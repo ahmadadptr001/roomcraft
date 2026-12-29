@@ -18,19 +18,19 @@ Satu foto yang jelas sering kali cukup untuk memulai. Kalau sebagian furnitur te
 
 ### Pilih satu sudut utama
 
-Buka **Foto ke 3D**. Pilih satu hingga delapan foto dari kamar yang sama, lalu isi lebar dan panjang lantainya. Ukuran asli akan membantumu menilai jarak saat menata furnitur.
+Buka **Foto ke 3D**. Ambil satu foto yang memperlihatkan lantai dan dua dinding. Tambahkan hingga tujuh sudut lain dari kamar yang sama. Isi ukuran yang kamu tahu untuk membantu memperkirakan skala.
 
 <br>
 
-### Tandai barang yang ingin ditata
+### Lihat kembali fotonya
 
-Pada foto ini, sandaran kursi menutupi sebagian lemari. Tandai kursi dan lemari secara terpisah agar keduanya bisa kamu geser sendiri-sendiri.
+Pastikan sandaran kursi dan tepi lemari terlihat jelas. Singkirkan foto yang buram atau memperlihatkan hal pribadi. Sesudah meninjau fotonya, beri izin pemrosesan dan pilih **Buat ruang 3D**.
 
 <br>
 
-### Coba dengan kamar contoh
+### Jelajahi hasilnya
 
-Pilih **Coba foto contoh**, lalu **Gunakan 5 penanda contoh**. Cari kursi cokelat bernomor lima dan ikuti perjalanannya sampai ke studio.
+Buka **Progres 3D** untuk melihat perkembangan. Ketika ruangan siap, cek posisi kursi terhadap lemari. Kamu bisa menggeser masing-masing secara terpisah.
 
 [Lihat kamar contoh dan pilihan kursi](../frontend/public/README.md)
 
@@ -39,7 +39,7 @@ Pilih **Coba foto contoh**, lalu **Gunakan 5 penanda contoh**. Cari kursi cokela
 <p align="center">
   <a href="../README.md">← Roomcraft</a>
   &nbsp; · &nbsp;
-  <a href="app/README.md">Pilih furnitur →</a>
+  <a href="app/README.md">Siapkan foto →</a>
 </p>
 
 <p align="center">

@@ -11,7 +11,6 @@ import {
   withRoom,
   catalog,
 } from './domain'
-import { fromDetections } from './photoLayout'
 
 describe('room geometry', () => {
   it('fits the initial catalog and keeps the door clear', () => {
@@ -50,59 +49,5 @@ describe('room geometry', () => {
   })
   it('surfaces sizes that cannot safely fit', () => {
     expect(issues(makeItem('bed', { d: 11 }), example())).toContain('melebihi')
-  })
-})
-
-describe('photo import', () => {
-  it('uses relative placements in the room coordinate system', () => {
-    const item = {
-      kind: 'armchair' as const,
-      id: 'chair',
-      name: 'Kursi merah',
-      photo: 'one',
-      box: [0, 0, 1, 1] as [number, number, number, number],
-      mask: 'cut',
-      color: '#ad6639',
-    }
-    const design = fromDetections([item], 'Kamar', 4, 5, { views: [], placements: { chair: [0.75, 0.3] } })
-    expect(design.items[0]).toMatchObject({
-      name: 'Kursi merah',
-      x: 1,
-      z: -1,
-      image: 'cut',
-      color: '#ad6639',
-    })
-    expect(design.room).toMatchObject({ width: 4, depth: 5 })
-  })
-  it('preserves the dimensions, position and asset from an AI-assisted import', () => {
-    const sample = fromDetections(
-      [
-        {
-          kind: 'chair',
-          id: 'seat',
-          photo: 'two',
-          name: '',
-          box: [0, 0, 1, 1],
-          dimensions: [0.56, 0.93, 0.72],
-          yaw: 90,
-          position: [0.75, 0.75],
-          splat: 'model',
-        },
-      ],
-      '',
-      4,
-      4,
-    )
-    expect(sample.items[0]).toMatchObject({ x: 1, z: 1, w: 0.56, h: 0.93, d: 0.72, yaw: 90, splat: 'model' })
-  })
-  it('keeps separate objects editable if all vision models are offline', () => {
-    const items = fromDetections(
-      ['A', 'B'].map((id) => ({ id, name: 'A', kind: 'chair', box: [0, 0, 1, 1], photo: 'one' })),
-      'Manual',
-      3,
-      3,
-    ).items
-    expect(items).toHaveLength(2)
-    expect(overlap(items[0], items[1])).toBe(false)
   })
 })

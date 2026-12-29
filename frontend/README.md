@@ -11,8 +11,14 @@ Kursi di ujung tempat tidur terasa dekat saat kamu ingin duduk. Tapi bagaimana k
 <br>
 
 <p align="center">
-  <img src="../galeri/studio.webp" width="100%" alt="Studio Roomcraft dengan lima barang pilihan dan kursi santai di sudut kanan kamar berukuran 4 × 3,5 meter">
+  <img src="../galeri/studio.webp" width="100%" alt="Kamar Utama dari katalog Roomcraft dilihat dari luar dalam mode 3D">
 </p>
+
+<br>
+
+### Masuk ke kamar
+
+Di **Jelajah**, seret layar untuk melihat sekeliling. Gunakan **W A S D** untuk berjalan atau tahan tombol arah di ponsel. Tekan **F** untuk kembali ke posisi awal.
 
 <br>
 
@@ -24,7 +30,7 @@ Buka **Ruang** dan beri nama proyek *Kursi di ujung kasur*. Atur posisi awal, la
 
 ### Ubah satu hal saja
 
-Pilih **Kursi santai** di daftar **Objek**. Seret ke sudut kanan dan putar sedikit ke arah tempat tidur. Biarkan empat barang lain di tempat semula agar perbedaannya terlihat jelas.
+Pilih **Kursi santai** di daftar **Objek**. Tekan **E** untuk mengambilnya. Berjalanlah ke sudut kanan, putar dengan **R**, lalu tekan **E** lagi untuk meletakkan. Di ponsel, gunakan **Pindahkan**, tombol putar, dan **Letakkan**.
 
 <br>
 

@@ -10,6 +10,7 @@ import {
   CloudOff,
   Download,
   FolderOpen,
+  Footprints,
   Layers3,
   LoaderCircle,
   Magnet,
@@ -44,9 +45,11 @@ import {
   type Mode,
   type View,
 } from './domain'
-import { api, errorText, jobSummary } from './api'
+import { pendingJob, type Job } from './api'
+import { WalkControls } from './WalkControls'
+import type { Step } from './scene/walk'
 import { useDesign } from './useDesign'
-import { Studio } from './scene/studio'
+import { Studio, type MeshState } from './scene/studio'
 import { Library, RoomPanel, Objects, Inspector, type Thumbs } from './Panels'
 import { ExportDialog, Projects, Help } from './Dialogs'
 import { PhotoWizard } from './PhotoWizard'
@@ -66,8 +69,8 @@ export default function App() {
   const design = useDesign()
   const { doc, pid, status, change } = design
   const [panel, setPanel] = useState<Panel>(() => (mobile() ? null : 'catalog'))
-  const [popup, open] = useState<Popup>(null)
-  const [view, viewAs] = useState<View>('space')
+  const [popup, open] = useState<Popup>(() => (pendingJob() ? 'photo' : null))
+  const [view, viewAs] = useState<View>('walk')
   const [selected, setSelected] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>('select')
   const [snap, setSnap] = useState(true)
@@ -77,13 +80,17 @@ export default function App() {
   const [notice, say] = useState('')
   const [hint, setHint] = useState('')
   const [failure, setFailure] = useState(false)
-  const [task, setTask] = useState('')
+  const [carrying, setCarrying] = useState(false)
+  const [lastJob, setLastJob] = useState<Job>()
+  const [meshes, setMeshes] = useState<Record<string, MeshState>>({})
   const ticket = useRef(0)
   const stage = useRef<Studio | null>(null)
   const mount = useRef<HTMLDivElement>(null)
   const live = useRef({ doc, pid, change })
   live.current = { doc, pid, change }
   const target = doc.items.find((i) => i.id === selected)
+  const walking = view === 'walk'
+  const loading = doc.items.filter((i) => i.mesh && meshes[i.id] === 'loading').length
   const message = useCallback((s: string) => {
     clearTimeout(ticket.current)
     say(s)
@@ -128,43 +135,17 @@ export default function App() {
     choose(null)
     message(target.name + ' dihapus')
   }
-  async function idol(id: string) {
-    const item = doc.items.find((i) => i.id === id)
-    if (!item?.image || task) return
-    const origin = pid
-    setTask('Menghubungkan ke Idol…')
-    try {
-      const { id: jid } = await api.generate(item.image, 262144)
-      while (true) {
-        const job = await api.job(jid)
-        if (job.status === 'failed') throw new Error(job.error)
-        if (job.status === 'ready') {
-          if (live.current.pid === origin && live.current.doc.items.some((i) => i.id === id)) {
-            patch(id, { splat: job.splat })
-            message('Model Idol siap' + jobSummary(job))
-          } else message('Buka proyek asal dan pilih buat model lagi untuk mengambil hasilnya.')
-          break
-        }
-        setTask(
-          job.status === 'queued' ? 'Menunggu antrean GPU…' : 'Membentuk ' + item.name + ' dengan Idol…',
-        )
-        await new Promise((r) => setTimeout(r, 1400))
-      }
-    } catch (e) {
-      message(errorText(e))
-    } finally {
-      setTask('')
-    }
-  }
   useLayoutEffect(() => {
     if (!mount.current) return
     try {
       const studio = new Studio(mount.current, {
         select: choose,
-        move: (id, x, z) => {
+        move: (id, x, z, yaw) => {
           choose(id)
-          patch(id, { x, z })
+          patch(id, yaw === undefined ? { x, z } : { x, z, yaw })
         },
+        meshState: (id, state) => setMeshes((prev) => ({ ...prev, [id]: state })),
+        carry: setCarrying,
         zoom: setZoom,
         message,
         hover: setHint,
@@ -186,8 +167,18 @@ export default function App() {
     choose(null)
     stage.current?.reset()
     setMode('select')
-    viewAs('space')
+    if (pid) {
+      const fromPhoto = live.current.doc.items.some((i) => !!i.mesh || !!i.image)
+      viewAs(fromPhoto || live.current.doc.items.length ? 'walk' : 'space')
+      if (fromPhoto) setPanel(null)
+    }
   }, [pid, choose])
+  useEffect(() => {
+    if (popup) {
+      stage.current?.stopWalking()
+      stage.current?.cancelGrab()
+    }
+  }, [popup])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
@@ -199,6 +190,28 @@ export default function App() {
         return
       const k = e.key.toLowerCase(),
         mod = e.ctrlKey || e.metaKey
+      if (walking && !mod && !e.altKey) {
+        if (['w', 'a', 's', 'd'].includes(k)) {
+          e.preventDefault()
+          stage.current?.step(k as Step, true)
+          return
+        }
+        if (k === 'e' && !e.repeat) {
+          e.preventDefault()
+          stage.current?.grab()
+          return
+        }
+        if (carrying && k === 'r' && !e.repeat) {
+          stage.current?.turnGrab()
+          return
+        }
+        if (carrying && k === 'escape') {
+          stage.current?.cancelGrab()
+          return
+        }
+        if (k === 'm' || k === 'h') viewAs('space')
+      }
+      if (carrying) return
       if (mod) {
         if (k === 's') {
           e.preventDefault()
@@ -251,11 +264,18 @@ export default function App() {
         })
       }
     }
+    const stop = (e: KeyboardEvent) => stage.current?.step(e.key.toLowerCase() as Step, false)
     window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
+    window.addEventListener('keyup', stop)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('keyup', stop)
+    }
   })
   const viewButton = (v: View) => {
+    stage.current?.cancelGrab()
     viewAs(v)
+    setMode('select')
     choose(null)
   }
   const changeMode = (m: Mode) => {
@@ -264,6 +284,7 @@ export default function App() {
   }
   const showPanel = (p: Panel) => {
     if (window.matchMedia('(max-width: 1050px)').matches) choose(null)
+    stage.current?.cancelGrab()
     setPanel(panel === p ? null : p)
   }
   const pending = status === 'loading' || status === 'saving'
@@ -335,7 +356,7 @@ export default function App() {
         </button>
         <button className="action photo-btn" onClick={() => open('photo')}>
           <ScanLine size={18} />
-          <span>Foto ke 3D</span>
+          <span>{pendingJob() ? 'Progres 3D' : 'Foto ke 3D'}</span>
         </button>
       </header>
       <main>
@@ -375,12 +396,27 @@ export default function App() {
               />
             )}
             {panel === 'objects' && (
-              <Objects doc={doc} selected={selected} select={choose} thumbs={thumbs} patch={patch} />
+              <Objects
+                doc={doc}
+                selected={selected}
+                select={choose}
+                thumbs={thumbs}
+                patch={patch}
+                job={lastJob?.project_id === pid ? lastJob : undefined}
+              />
             )}
           </aside>
         )}
 
-        <div className={'studio ' + (target ? 'picked' : '') + (mode === 'ruler' ? ' ruler' : '')}>
+        <div
+          className={
+            'studio ' +
+            (walking ? 'walking ' : '') +
+            (carrying ? 'carrying ' : '') +
+            (target ? 'picked' : '') +
+            (mode === 'ruler' ? ' ruler' : '')
+          }
+        >
           <div
             className="viewport"
             ref={mount}
@@ -406,6 +442,9 @@ export default function App() {
             </div>
           )}
           <div className="view-switch float">
+            <button aria-pressed={walking} onClick={() => viewButton('walk')}>
+              <Footprints size={16} /> Jelajah
+            </button>
             <button aria-pressed={view === 'space'} onClick={() => viewButton('space')}>
               <Box size={16} />
               3D
@@ -416,19 +455,29 @@ export default function App() {
             </button>
           </div>
           <div className="view-options float">
-            <IconButton
-              label="Tampilkan dinding"
-              icon={BetweenVerticalEnd}
-              action={() => setWalls(!walls)}
-              active={walls && view === 'space'}
-              disabled={view === 'plan'}
-            />
-            <IconButton
-              label="Tampilkan dimensi"
-              icon={SquareDashed}
-              action={() => setDim(!dimensions)}
-              active={dimensions}
-            />
+            {walking ? (
+              <IconButton
+                icon={Maximize}
+                label="Kembali ke posisi awal (F)"
+                action={() => stage.current?.reset()}
+              />
+            ) : (
+              <>
+                <IconButton
+                  label="Tampilkan dinding"
+                  icon={BetweenVerticalEnd}
+                  action={() => setWalls(!walls)}
+                  active={walls && view === 'space'}
+                  disabled={view === 'plan'}
+                />
+                <IconButton
+                  label="Tampilkan dimensi"
+                  icon={SquareDashed}
+                  action={() => setDim(!dimensions)}
+                  active={dimensions}
+                />
+              </>
+            )}
             <IconButton label="Kisi magnet 5 cm" icon={Magnet} action={() => setSnap(!snap)} active={snap} />
           </div>
           {mode === 'ruler' && (
@@ -439,7 +488,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {target && (
+          {target && !carrying && (
             <Inspector
               item={target}
               thumbs={thumbs}
@@ -448,57 +497,68 @@ export default function App() {
               patch={(p) => patch(target.id, p)}
               duplicate={duplicate}
               remove={remove}
-              onIdol={idol}
+              meshState={meshes[target.id]}
+              retryMesh={() => stage.current?.retryMesh(target.id)}
             />
           )}
-          <div className="room-label">
-            <Scan size={15} />
-            <span>
-              {fmt(doc.room.width)} × {fmt(doc.room.depth)} m
-            </span>
-            <i />
-            {fmt(doc.room.width * doc.room.depth)} m²
-          </div>
-          <div className="tools float">
-            <IconButton
-              icon={MousePointer2}
-              label="Pilih dan geser (V)"
-              action={() => changeMode('select')}
-              active={mode === 'select'}
-            />
-            <IconButton
-              icon={Orbit}
-              label="Kamera (H)"
-              action={() => changeMode('orbit')}
-              active={mode === 'orbit'}
-            />
-            <IconButton
-              icon={Ruler}
-              label="Ukur jarak (M)"
-              action={() => changeMode('ruler')}
-              active={mode === 'ruler'}
-            />
-            <span className="divider" />
-            <IconButton
-              icon={RotateCw}
-              label="Putar tampilan 90°"
-              action={() => stage.current?.rotate()}
-              disabled={view === 'plan'}
-            />
-          </div>
-          <div className="zoom float">
-            <IconButton icon={Minus} label="Perkecil" action={() => stage.current?.zoom(1 / 1.14)} />
-            <button className="percentage" title="Reset zoom" onClick={() => stage.current?.zoom(100 / zoom)}>
-              {zoom}%
-            </button>
-            <IconButton icon={Plus} label="Perbesar" action={() => stage.current?.zoom(1.14)} />
-            <span className="divider" />
-            <IconButton icon={Maximize} label="Pas ke layar (F)" action={() => stage.current?.reset()} />
-          </div>
-          {(notice || hint || task || failed) && (
+          {walking ? (
+            <WalkControls studio={stage.current} selected={target} carrying={carrying} />
+          ) : (
+            <>
+              <div className="room-label">
+                <Scan size={15} />
+                <span>
+                  {fmt(doc.room.width)} × {fmt(doc.room.depth)} m
+                </span>
+                <i />
+                {fmt(doc.room.width * doc.room.depth)} m²
+              </div>
+              <div className="tools float">
+                <IconButton
+                  icon={MousePointer2}
+                  label="Pilih dan geser (V)"
+                  action={() => changeMode('select')}
+                  active={mode === 'select'}
+                />
+                <IconButton
+                  icon={Orbit}
+                  label="Kamera (H)"
+                  action={() => changeMode('orbit')}
+                  active={mode === 'orbit'}
+                />
+                <IconButton
+                  icon={Ruler}
+                  label="Ukur jarak (M)"
+                  action={() => changeMode('ruler')}
+                  active={mode === 'ruler'}
+                />
+                <span className="divider" />
+                <IconButton
+                  icon={RotateCw}
+                  label="Putar tampilan 90°"
+                  action={() => stage.current?.rotate()}
+                  disabled={view === 'plan'}
+                />
+              </div>
+              <div className="zoom float">
+                <IconButton icon={Minus} label="Perkecil" action={() => stage.current?.zoom(1 / 1.14)} />
+                <button
+                  className="percentage"
+                  title="Reset zoom"
+                  onClick={() => stage.current?.zoom(100 / zoom)}
+                >
+                  {zoom}%
+                </button>
+                <IconButton icon={Plus} label="Perbesar" action={() => stage.current?.zoom(1.14)} />
+                <span className="divider" />
+                <IconButton icon={Maximize} label="Pas ke layar (F)" action={() => stage.current?.reset()} />
+              </div>
+            </>
+          )}
+          {(notice || hint || loading > 0 || failed) && (
             <div role="status" className={'toast ' + (failed ? 'failed' : '')}>
-              {task && !hint && !notice && <LoaderCircle size={16} className="spin" />}
-              {hint || notice || task || design.error}
+              {loading > 0 && !hint && !notice && <LoaderCircle size={16} className="spin" />}
+              {hint || notice || design.error || 'Memuat ' + loading + ' model 3D…'}
               {failed && (
                 <button onClick={() => void design.retry()}>
                   {status === 'conflict' ? 'Simpan salinan' : 'Coba lagi'}
@@ -523,14 +583,18 @@ export default function App() {
         <ExportDialog close={() => open(null)} doc={doc} image={() => stage.current?.exportImage() ?? ''} />
       )}
       {popup === 'help' && <Help close={() => open(null)} />}
-      {popup === 'photo' && (
+      {popup === 'photo' && status !== 'loading' && (
         <PhotoWizard
           close={() => open(null)}
-          create={async (d) => {
-            await design.create(d)
+          finished={async (job) => {
+            if (!job.project_id) throw new Error('Proyek belum tersimpan.')
+            await design.selectProject(job.project_id)
+            setLastJob(job)
             open(null)
-            setPanel(mobile() ? null : 'objects')
-            message('Ruangan baru tersimpan')
+            setPanel(null)
+            message(
+              job.count + ' furnitur siap ditata' + (job.warnings?.length ? ' · Cek catatan di Objek' : ''),
+            )
           }}
         />
       )}
