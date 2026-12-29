@@ -8,6 +8,44 @@ async function open(page: Page) {
   await expect(page.locator('canvas')).toBeVisible()
   await expect(page.locator('.render-failed')).toHaveCount(0)
 }
+test('retry after a failed project list restores the last project without creating a copy', async ({
+  page,
+}) => {
+  await open(page)
+  const last = await page.evaluate(() => localStorage.getItem('roomcraft.last'))
+  expect(last).toBeTruthy()
+  const posted: string[] = []
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/api/projects')) posted.push(r.url())
+  })
+  await page.route('**/api/projects', (route) =>
+    route.fulfill({ status: 502, json: { detail: 'Alamat tunnel Cloudflare tidak ditemukan.' } }),
+  )
+  await page.reload()
+  await expect(page.locator('.toast.failed')).toContainText('Cloudflare')
+  await page.unroute('**/api/projects')
+  await button(page, 'Coba lagi').click()
+  await expect(page.locator('.save-state')).toContainText('Tersimpan')
+  await expect(page.locator('.toast.failed')).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('roomcraft.last'))).toBe(last)
+  expect(posted).toEqual([])
+})
+
+test('reconnecting with edits made offline saves them as a separate project', async ({ page }) => {
+  await page.route('**/api/projects', (route) => route.fulfill({ status: 502 }))
+  await page.goto('/')
+  await expect(page.locator('.toast.failed')).toBeVisible()
+  await button(page, 'Tambahkan Kursi kayu').click()
+  await page.unroute('**/api/projects')
+  await page.locator('.save-state').click()
+  await expect(page.locator('.save-state')).toContainText('Tersimpan')
+  await expect(button(page, 'Buka proyek')).toHaveText('Salinan Kamar Utama')
+  await page.reload()
+  await expect(button(page, 'Buka proyek')).toHaveText('Salinan Kamar Utama')
+  await button(page, 'Objek').click()
+  await expect(page.locator('.sidebar .object-row').filter({ hasText: 'Kursi kayu' })).toHaveCount(2)
+})
+
 test('edit, rotate, move, undo, save, reopen, export a PNG', async ({ page }) => {
   await open(page)
   await expect(button(page, 'Buka proyek')).toHaveText('Kamar Utama')

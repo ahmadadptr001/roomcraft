@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { apiProxy, destination, readBackendUrl } from '../tools/backend.ts'
+import { apiProxy, backendLogger, destination, readBackendUrl } from '../tools/backend.ts'
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -14,6 +15,8 @@ it('reads a single BACKEND_URL from the local file with the example as a fallbac
   try {
     writeFileSync(template, 'BACKEND_URL=https://sample.invalid\n')
     expect(readBackendUrl('development', root)).toBe('https://sample.invalid')
+    writeFileSync(local, 'BACKEND_URL=\n')
+    expect(readBackendUrl('development', root)).toBe('')
     writeFileSync(local, 'BACKEND_URL=https://second.invalid\n')
     expect(readBackendUrl('development', root)).toBe('https://second.invalid')
     vi.stubEnv('BACKEND_URL', 'https://third.invalid')
@@ -23,6 +26,44 @@ it('reads a single BACKEND_URL from the local file with the example as a fallbac
     if (existsSync(local)) unlinkSync(local)
     rmdirSync(root)
   }
+})
+
+it('explains a missing tunnel to the browser and terminal without exposing credentials', () => {
+  const key = 'a'.repeat(43)
+  const [options] = Object.values(apiProxy('https://old.trycloudflare.com?access=' + key))
+  const proxy = new EventEmitter()
+  options.configure!(proxy as never, options)
+  const response = { writeHead: vi.fn().mockReturnThis(), end: vi.fn() }
+  const error = Object.assign(new Error('private ' + key), { code: 'ENOTFOUND' })
+  proxy.emit('error', error, {}, response)
+  expect(response.writeHead).toHaveBeenCalledWith(
+    502,
+    expect.objectContaining({ 'Cache-Control': 'no-store' }),
+  )
+  const { detail } = JSON.parse(response.end.mock.calls[0][0])
+  expect(detail).toMatch(/Cloudflare.*BACKEND_URL.*frontend\/\.env/)
+  expect(detail).not.toContain(key)
+  const terminal = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const logger = backendLogger()
+    logger.error(error.message, { error })
+    expect(terminal.mock.calls.flat().join(' ')).toContain(detail)
+    expect(terminal.mock.calls.flat().join(' ')).not.toContain(key)
+    logger.error('independent error', { error: new Error() })
+    expect(terminal.mock.calls.flat().join(' ')).toContain('independent error')
+  } finally {
+    terminal.mockRestore()
+  }
+})
+
+it('leaves unknown errors and already started responses to Vite', () => {
+  const [options] = Object.values(apiProxy('https://demo.invalid'))
+  const proxy = new EventEmitter()
+  options.configure!(proxy as never, options)
+  const response = { writeHead: vi.fn().mockReturnThis(), end: vi.fn() }
+  proxy.emit('error', new Error(), {}, response)
+  proxy.emit('error', { code: 'ENOTFOUND' }, {}, { ...response, headersSent: true })
+  expect(response.writeHead).not.toHaveBeenCalled()
 })
 
 it('separates the short-lived credential from the URL used by the proxy', () => {

@@ -759,6 +759,7 @@ main {
   background: #803c1c;
 }
 .toast button {
+  flex-shrink: 0;
   text-decoration: underline;
 }
 .ruler-note {

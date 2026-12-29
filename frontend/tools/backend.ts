@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import path from 'node:path'
-import { loadEnv, type ProxyOptions, type Plugin, type Connect } from 'vite'
+import { createLogger, loadEnv, type ProxyOptions, type Plugin, type Connect } from 'vite'
 
 export function readBackendUrl(mode: string, root = process.cwd()) {
   const configured = loadEnv(mode, root, 'BACKEND_').BACKEND_URL
-  if (configured?.trim()) return configured
+  // An explicitly cleared local URL must not reactivate a previous tunnel in the template.
+  if (configured !== undefined) return configured
   const template = path.join(root, '.env.example')
   return existsSync(template) ? parseEnv(readFileSync(template, 'utf8')).BACKEND_URL || '' : ''
 }
@@ -42,15 +43,50 @@ export const missingBackend: Plugin = {
   configurePreviewServer: requireUrl,
 }
 
+// Vite logs the same error after our proxy listener has sent the JSON response.
+// Only replace the stack trace for failures we handled, leaving unrelated errors intact.
+const proxyMessages = new WeakMap<Error, string>()
+
+export function backendLogger() {
+  const logger = createLogger()
+  const log = logger.error
+  logger.error = (message, options) => {
+    const hint = options?.error instanceof Error && proxyMessages.get(options.error)
+    log(hint || message, options)
+  }
+  return logger
+}
+
+function connectionHint(code: string | undefined, tunnel: boolean) {
+  if (code === 'ENOTFOUND')
+    return tunnel
+      ? 'Alamat tunnel Cloudflare tidak ditemukan. Salin BACKEND_URL terbaru dari ModelScope ke frontend/.env lalu jalankan ulang npm run dev.'
+      : 'Alamat backend tidak ditemukan. Periksa BACKEND_URL di frontend/.env dan koneksi DNS.'
+  if (code === 'EAI_AGAIN') return 'DNS belum merespons. Periksa koneksi internet lalu coba lagi.'
+  if (code === 'ECONNREFUSED' || code === 'ETIMEDOUT' || code === 'ECONNRESET')
+    return 'Backend tidak dapat dihubungi. Pastikan python main.py masih berjalan dan BACKEND_URL sesuai.'
+}
+
 export function apiProxy(value: string): Record<string, ProxyOptions> {
   if (!value.trim()) return {}
   const backend = destination(value)
+  const tunnel = new URL(backend.origin).hostname.endsWith('.trycloudflare.com')
   return {
     '^/api(?:/|$)': {
       target: backend.origin,
       changeOrigin: true,
       secure: true,
       followRedirects: false,
+      configure(proxy) {
+        proxy.on('error', (err: NodeJS.ErrnoException, _req, res) => {
+          const detail = connectionHint(err.code, tunnel)
+          if (!detail || !('writeHead' in res) || res.headersSent || res.writableEnded) return
+          proxyMessages.set(err, '[Roomcraft] ' + err.code + ' · ' + detail)
+          res
+            .writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+            .end(JSON.stringify({ detail }))
+        })
+      },
       bypass(req, res) {
         const { origin, host } = req.headers
         if (

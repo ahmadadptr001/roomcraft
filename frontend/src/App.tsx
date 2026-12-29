@@ -326,7 +326,9 @@ export default function App() {
             {failed
               ? status === 'conflict'
                 ? 'Simpan salinan'
-                : 'Coba simpan'
+                : pid
+                  ? 'Coba simpan'
+                  : 'Hubungkan ulang'
               : status === 'loading'
                 ? 'Memuat'
                 : pending

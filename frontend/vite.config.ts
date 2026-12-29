@@ -1,11 +1,12 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { apiProxy, readBackendUrl, missingBackend } from './tools/backend.ts'
+import { apiProxy, backendLogger, readBackendUrl, missingBackend } from './tools/backend.ts'
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const configured = readBackendUrl(mode).trim()
   const proxy = apiProxy(configured)
   return {
+    customLogger: command === 'serve' && configured ? backendLogger() : undefined,
     plugins: [react(), !configured && missingBackend],
     server: { port: 5173, strictPort: true, proxy, cors: false },
     preview: { proxy, cors: false },

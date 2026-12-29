@@ -122,6 +122,8 @@ export function useDesign() {
   }
   async function start() {
     busy.current = true
+    setStatus('loading')
+    setError('')
     try {
       const list = await api.list()
       let current = ''
@@ -156,6 +158,10 @@ export function useDesign() {
     }
   }, [])
   async function retry() {
+    if (busy.current) return
+    // If the very first GET failed, reconnect to the existing workspace. Only
+    // save a copy when someone has actually edited the offline example.
+    if (!stamp.current && cur.current === initial) return start()
     try {
       if (!stamp.current || status === 'conflict')
         await create({ ...cur.current, name: ('Salinan ' + cur.current.name).slice(0, 64) }, true)
