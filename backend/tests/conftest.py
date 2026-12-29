@@ -15,9 +15,9 @@ def settings(tmp_path):
         roomcraft_device="cpu",
         roomcraft_secure_cookie=False,
         gemini_api_key="",
-        idol_url="",
-        idol_token="",
-        frontend=tmp_path / "empty",
+        roomcraft_access_key="",
+        hf_token="",
+        roomcraft_idol="off",
     )
 
 

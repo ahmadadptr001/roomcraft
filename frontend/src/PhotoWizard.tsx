@@ -274,7 +274,14 @@ export function PhotoWizard({ close, create }: { close: () => void; create: (d: 
     error('')
     const result = await api.depth(
       photos.map((p) => p.id),
-      choices.map(({ id, photo, box }) => ({ id, photo, box })),
+      choices.map(({ id, photo, box, position, dimensions }) => ({
+        id,
+        photo,
+        box,
+        position,
+        object_depth: dimensions?.[2],
+      })),
+      depth,
     )
     for (const view of result.views) cleanup.current.add(view.map)
     project(result)
@@ -476,7 +483,10 @@ export function PhotoWizard({ close, create }: { close: () => void; create: (d: 
                       unit="m"
                       step={0.01}
                       value={depth}
-                      onChange={changeDepth}
+                      onChange={(value) => {
+                        changeDepth(value)
+                        resetProjection()
+                      }}
                     />
                   </div>
                   <p className="hint">
@@ -673,7 +683,7 @@ export function PhotoWizard({ close, create }: { close: () => void; create: (d: 
                         checked={useIdol}
                         onChange={(e) => idol(e.target.checked)}
                       />
-                      Kirim potongan objek ke server GPU untuk membuat model dengan Idol
+                      Buat model 3D dari potongan foto dengan Idol di A10
                     </label>
                   ) : (
                     <p className="hint">

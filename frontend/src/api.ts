@@ -80,8 +80,11 @@ export const api = {
     request<{ items: Detection[] }>('/analyze', 'POST', { photos, width, depth, consent }),
   segment: (photo: string, box?: Box, points?: Point[]) =>
     request<Cut>('/segment', 'POST', { photo, box, points }),
-  depth: (photos: string[], objects: { id: string; photo: string; box: Box }[]) =>
-    request<DepthReply>('/depth', 'POST', { photos, objects }),
+  depth: (
+    photos: string[],
+    objects: { id: string; photo: string; box: Box; position?: [number, number]; object_depth?: number }[],
+    roomDepth: number,
+  ) => request<DepthReply>('/depth', 'POST', { photos, objects, room_depth: roomDepth }),
   generate: (mask: string, detail: number) => request<{ id: string }>('/generate', 'POST', { mask, detail }),
   job: (id: string) => request<Job>('/jobs/' + id),
 }

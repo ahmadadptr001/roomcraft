@@ -1,41 +1,31 @@
-"""A bounded per-server queue with a single consumer. No CUDA dependency in the web API."""
+"""One in-process queue for the A10. Persist only completed outputs."""
 
-import sqlite3
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from time import monotonic
 
-import httpx
 from fastapi import HTTPException
 
 from .store import key
 
+logger = logging.getLogger("roomcraft")
+
 
 class Queue:
-    def __init__(self, settings, store):
-        self.settings = settings
+    def __init__(self, store, engine=None):
+        self.engine = engine
         self.store = store
         self.jobs = {}
         self.guard = Lock()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="idol")
 
-    def headers(self):
-        return {"Authorization": "Bearer " + self.settings.idol_token}
-
     def ready(self):
-        if not self.settings.can_use_idol:
-            return False
-        try:
-            r = httpx.get(
-                self.settings.idol_url.rstrip("/") + "/health", headers=self.headers(), timeout=3
-            )
-            return r.is_success and r.json().get("ready") is True
-        except (httpx.HTTPError, ValueError, AttributeError):
-            return False
+        return self.engine is not None
 
     def submit(self, owner, request):
-        if not self.settings.can_use_idol:
-            raise HTTPException(503, "Worker Idol belum terhubung. Gunakan model katalog dahulu.")
+        if not self.ready():
+            raise HTTPException(503, "Idol belum siap di backend. Gunakan model katalog dahulu.")
         path, _ = self.store.asset(owner, request.mask, "mask")
         with self.guard:
             now = monotonic()
@@ -67,42 +57,19 @@ class Queue:
             job = self.jobs[jid]
             job["status"] = "running"
         try:
-            data = bytearray()
-            with (
-                path.open("rb") as handle,
-                httpx.stream(
-                    "POST",
-                    self.settings.idol_url.rstrip("/") + "/generate",
-                    headers=self.headers(),
-                    files={"file": ("object.png", handle, "image/png")},
-                    data={"detail": str(job["request"].detail)},
-                    timeout=600,
-                ) as r,
-            ):
-                r.raise_for_status()
-                metrics = {}
-                for header, name in [
-                    ("X-Idol-Allocated-MiB", "allocated_mib"),
-                    ("X-Idol-Reserved-MiB", "reserved_mib"),
-                    ("X-Idol-Time-Ms", "duration_ms"),
-                ]:
-                    value = r.headers.get(header, "")
-                    if value.isdecimal() and len(value) <= 10:
-                        metrics[name] = int(value)
-                for chunk in r.iter_bytes(1_048_576):
-                    data.extend(chunk)
-                    if len(data) > 32 * 1024 * 1024:
-                        raise ValueError("Invalid file")
+            data, metrics = self.engine.generate(path, job["request"].detail)
             if not data.startswith(b"ply") or b"end_header" not in data[:4096]:
                 raise ValueError("Invalid PLY")
-            aid = self.store.add_asset(job["owner"], "splat", bytes(data))
+            aid = self.store.add_asset(job["owner"], "splat", data)
             with self.guard:
                 job.update(status="ready", splat=aid, metrics=metrics, time=monotonic())
-        except (httpx.HTTPError, OSError, ValueError, sqlite3.Error):
+        except Exception as exc:
+            # A failed SDK call must leave a terminal state for the polling browser.
+            logger.exception("Idol gagal memproses objek (%s)", type(exc).__name__)
             with self.guard:
                 job.update(
                     status="failed",
-                    error="Generasi gagal. Periksa layanan Idol dan coba lagi.",
+                    error="Generasi gagal. Periksa Idol di backend lalu coba lagi.",
                     time=monotonic(),
                 )
 

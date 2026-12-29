@@ -85,14 +85,35 @@ def heatmap(depth, low, high):
     return encoded(Image.fromarray(rgb.astype(np.uint8)), "PNG")
 
 
+def estimate_center(surface, item, room_depth):
+    """Fuse the visible surface with the semantic center for objects seen from the front."""
+    if item.position is None:
+        return surface
+    # A surface measurement is a worse approximation of the center for deep furniture.
+    weight = 0.45
+    if room_depth and item.object_depth:
+        weight = min(weight, 0.35 * room_depth / (3 * item.object_depth))
+    anchor = np.asarray(item.position)
+    return anchor + (surface - anchor) * weight
+
+
 class Vision:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, lock=None):
         self.root = settings.roomcraft_models
         self.device = settings.roomcraft_device
         self._sessions = {}
         self._embedding = None
         self._last = None
-        self._lock = threading.Lock()
+        self._lock = lock if lock is not None else threading.Lock()
+
+    def warmup(self):
+        if self.device == "cuda" and not self.cuda:
+            raise RuntimeError("ONNX Runtime belum memiliki CUDAExecutionProvider.")
+        with self._lock:
+            for name in (*SAM_FILES, DA3_FILE):
+                session = self._session(name)
+                if self.device == "cuda" and "CUDAExecutionProvider" not in session.get_providers():
+                    raise RuntimeError(f"CUDA tidak aktif pada {name}. Periksa driver dan cuDNN.")
 
     def ready(self, *names):
         return ort is not None and all((self.root / n).is_file() for n in names)
@@ -125,7 +146,9 @@ class Vision:
             options.enable_cpu_mem_arena = False
             providers = ["CPUExecutionProvider"]
             if self.cuda:
-                providers.insert(0, "CUDAExecutionProvider")
+                providers.insert(
+                    0, ("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"})
+                )
             self._sessions[name] = ort.InferenceSession(
                 str(self.root / name), sess_options=options, providers=providers
             )
@@ -244,7 +267,8 @@ class Vision:
                     ]
                     if sub.size and np.all(high2 - low2 > 1.0e-5):
                         center = np.median(sub.reshape(-1, 2), axis=0)
+                        surface = np.clip((center - low2) / (high2 - low2), 0.04, 0.96)
                         placements[item.id] = (
-                            np.clip((center - low2) / (high2 - low2), 0.04, 0.96).round(4).tolist()
+                            estimate_center(surface, item, request.room_depth).round(4).tolist()
                         )
             return {"views": views, "placements": placements}

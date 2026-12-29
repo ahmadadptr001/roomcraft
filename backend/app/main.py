@@ -7,7 +7,6 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import gemini
@@ -18,11 +17,12 @@ from .store import Store
 from .vision import Vision, sanitize
 
 
-def build_app(settings: Settings | None = None):
+def build_app(settings: Settings | None = None, *, vision=None, engine=None):
     settings = settings or Settings()
     store = Store(settings.roomcraft_data)
-    vision = Vision(settings)
-    idol = Queue(settings, store)
+    vision = vision or Vision(settings)
+    idol = Queue(store, engine)
+    access = settings.roomcraft_access_key
 
     async def purge_staged():
         while True:
@@ -40,7 +40,12 @@ def build_app(settings: Settings | None = None):
                 await task
             idol.pool.shutdown(wait=False, cancel_futures=True)
 
-    api = FastAPI(title="Roomcraft", version="0.1.0", lifespan=lifespan)
+    api = FastAPI(
+        title="Roomcraft",
+        version="0.2.0",
+        lifespan=lifespan,
+        openapi_url=None if access else "/openapi.json",
+    )
     api.state.vision = vision
     api.state.store = store
     api.state.idol = idol
@@ -49,6 +54,14 @@ def build_app(settings: Settings | None = None):
     async def workspace(request: Request, call_next):
         if not request.url.path.startswith("/api/"):
             return await call_next(request)
+        if request.url.path == "/api/health":
+            return await call_next(request)
+        if access and not secrets.compare_digest(
+            request.headers.get("authorization", "").encode(), ("Bearer " + access).encode()
+        ):
+            return JSONResponse(
+                {"detail": "Akses sudah berubah. Perbarui BACKEND_URL di frontend."}, status_code=401
+            )
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
             if origin and urlparse(origin).netloc != request.headers.get("host"):
@@ -163,6 +176,4 @@ def build_app(settings: Settings | None = None):
     def progress(request: Request, jid: str):
         return idol.status(request.state.owner, jid)
 
-    if settings.frontend.joinpath("index.html").exists():
-        api.mount("/", StaticFiles(directory=settings.frontend, html=True), name="studio")
     return api

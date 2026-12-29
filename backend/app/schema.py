@@ -113,10 +113,13 @@ class DepthObject(Record):
     id: ID
     photo: ID
     box: Box
+    position: tuple[Unit, Unit] | None = None
+    object_depth: Size | None = None
 
 
 class DepthRequest(Photos):
     objects: list[DepthObject] = Field(default_factory=list, max_length=40)
+    room_depth: float | None = Field(default=None, ge=2, le=20)
 
     @model_validator(mode="after")
     def validate_choices(self):

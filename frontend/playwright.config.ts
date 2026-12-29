@@ -1,7 +1,10 @@
 import { defineConfig } from '@playwright/test'
 import path from 'node:path'
+import { randomBytes } from 'node:crypto'
 
-const baseURL = 'http://127.0.0.1:8099'
+const baseURL = 'http://127.0.0.1:8098'
+const apiURL = 'http://127.0.0.1:8099'
+const testKey = randomBytes(32).toString('base64url')
 const backend = path.resolve('../backend')
 const python = process.platform === 'win32' ? path.join('.venv', 'Scripts', 'python.exe') : '.venv/bin/python'
 
@@ -11,22 +14,32 @@ export default defineConfig({
   expect: { timeout: 20000 },
   reporter: 'list',
   workers: 1,
-  webServer: {
-    cwd: backend,
-    command: python + ' -m uvicorn app.main:build_app --factory --host 127.0.0.1 --port 8099',
-    url: baseURL + '/api/health',
-    reuseExistingServer: false,
-    env: {
-      ROOMCRAFT_DATA: path.resolve('../.artifacts/e2e'),
-      ROOMCRAFT_MODELS: path.join(backend, '.cache', 'models'),
-      ROOMCRAFT_DEVICE: 'cpu',
-      ROOMCRAFT_SECURE_COOKIE: 'false',
-      IDOL_URL: '',
-      IDOL_TOKEN: '',
-      GEMINI_API_KEY: '',
+  webServer: [
+    {
+      cwd: backend,
+      command: python + ' -m uvicorn app.main:build_app --factory --host 127.0.0.1 --port 8099',
+      url: apiURL + '/api/health',
+      reuseExistingServer: false,
+      env: {
+        ROOMCRAFT_DATA: path.resolve('../.artifacts/e2e'),
+        ROOMCRAFT_MODELS: path.join(backend, '.cache', 'models'),
+        ROOMCRAFT_DEVICE: 'cpu',
+        ROOMCRAFT_SECURE_COOKIE: 'false',
+        ROOMCRAFT_ACCESS_KEY: testKey,
+        ROOMCRAFT_IDOL: 'off',
+        HF_TOKEN: '',
+        GEMINI_API_KEY: '',
+      },
+      timeout: 45000,
     },
-    timeout: 45000,
-  },
+    {
+      command: 'node node_modules/vite/bin/vite.js preview --strictPort --host 127.0.0.1 --port 8098',
+      env: { BACKEND_URL: apiURL + '?access=' + testKey },
+      url: baseURL,
+      reuseExistingServer: false,
+      timeout: 45000,
+    },
+  ],
   use: {
     baseURL,
     viewport: { width: 1440, height: 900 },

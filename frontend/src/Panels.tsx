@@ -459,11 +459,11 @@ export function Inspector({ item: i, doc, thumbs, close, duplicate, remove, patc
       {i.image && !i.splat && ready && (
         <button className="action full" onClick={() => onIdol(i.id)}>
           <Box size={15} />
-          Kirim ke GPU Idol
+          Buat model dengan Idol
         </button>
       )}
       {i.image && !i.splat && !ready && (
-        <p className="hint">Potongan foto tersimpan. Model baru bisa dibuat saat server Idol tersambung.</p>
+        <p className="hint">Potongan foto tersimpan. Kamu bisa membuat model baru saat Idol siap.</p>
       )}
       {i.splat && (
         <button className="outline full" onClick={() => patch({ splat: undefined })}>

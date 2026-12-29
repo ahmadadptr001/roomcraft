@@ -5,7 +5,7 @@ import hashlib
 import io
 import json
 import time
-from contextlib import contextmanager
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -72,13 +72,21 @@ def test_gemini_consent_and_normalization(settings, monkeypatch, sample):
         assert client.post("/api/analyze", json={**args, "consent": True}).status_code == 429
 
 
-def test_worker_address(settings):
-    settings.idol_token = "x" * 32
-    for url in ("http://example.com", "http://127.0.0.1:88@outside.invalid", "invalid", "https://"):
-        settings.idol_url = url
-        assert not settings.can_use_idol
-    settings.idol_url = "http://127.0.0.1:8790"
-    assert settings.can_use_idol
+def test_public_backend_requires_private_access(settings):
+    settings.roomcraft_access_key = "p" * 43
+    with TestClient(build_app(settings)) as client:
+        assert client.get("/api/health").json() == {"ok": True}
+        assert client.get("/docs").status_code == 404
+        assert client.get("/").status_code == 404
+        assert client.get("/api/status").status_code == 401
+        assert "rc_space" not in client.cookies
+        client.headers["Authorization"] = "Bearer wrong"
+        assert client.post("/api/generate", json={"mask": "abc"}).status_code == 401
+        assert client.get("/api/assets/abc").status_code == 401
+        client.headers["Authorization"] = "Bearer " + settings.roomcraft_access_key
+        assert client.get("/api/status").is_success
+        assert client.get("/api/projects").json() == []
+        assert client.cookies["rc_space"]
 
 
 def wait_job(client, jid):
@@ -90,35 +98,20 @@ def wait_job(client, jid):
     pytest.fail("Queue stalled")
 
 
-def test_worker_serial_and_isolated(settings, monkeypatch):
-    settings.idol_token = "x" * 32
-    settings.idol_url = "http://127.0.0.1:8790"
+def test_in_process_idol_serial_and_isolated(settings):
     payload = b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nend_header\n" + bytes(68)
     activity = []
 
-    @contextmanager
-    def gpu(method, url, headers, files, data, timeout):
-        assert headers["Authorization"] == "Bearer " + settings.idol_token
-        assert method == "POST" and url.endswith("/generate")
-        key = files["file"][1].read()
-        activity.append(("start", key))
+    def generate(path, detail):
+        assert detail == 65536
+        mask = path.read_bytes()
+        activity.append(("start", mask))
         time.sleep(0.06)
-        body = payload if key != b"broken" else b"corrupt"
-        yield httpx.Response(
-            200,
-            request=httpx.Request("POST", url),
-            content=body,
-            headers={
-                "X-Idol-Allocated-MiB": "8123",
-                "X-Idol-Reserved-MiB": "8456",
-                "X-Idol-Time-Ms": "15670",
-            },
-        )
-        activity.append(("end", key))
+        activity.append(("end", mask))
+        body = payload if mask != b"broken" else b"corrupt"
+        return body, {"allocated_mib": 8123, "reserved_mib": 8456, "duration_ms": 15670}
 
-    monkeypatch.setattr(httpx, "stream", gpu)
-    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, json={"ready": True}))
-    with TestClient(build_app(settings)) as client:
+    with TestClient(build_app(settings, engine=SimpleNamespace(generate=generate))) as client:
         assert client.get("/api/status").json()["idol"] is True
         owner = hashlib.sha256(client.cookies["rc_space"].encode()).hexdigest()
         masks = [

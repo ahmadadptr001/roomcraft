@@ -41,14 +41,7 @@ export function fromDetections(
   for (const object of choices) {
     const def = models[object.kind] || models.custom
     const [w, h, d] = object.dimensions || [def.w, def.h, def.d]
-    const estimate = projection?.placements[object.id]
-    const anchor = object.position
-    // A depth sample hits the visible surface. Weight the semantic center more for deep furniture.
-    const fraction = Math.min(0.45, (0.35 * depth) / Math.max(0.01, d * 3))
-    const position =
-      anchor && estimate
-        ? anchor.map((value, axis) => value + (estimate[axis] - value) * fraction)
-        : (anchor ?? estimate)
+    const position = projection?.placements[object.id] ?? object.position
     const item = makeItem(def.kind, {
       id: object.id,
       name: object.name.trim() || def.name,

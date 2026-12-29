@@ -7,7 +7,17 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.main import build_app
-from app.vision import object_color, projection
+from app.schema import DepthObject
+from app.vision import estimate_center, object_color, projection
+
+
+def test_fuse_center_and_depth_on_backend():
+    surface = np.array([0.9, 0.8])
+    obj = DepthObject(id="bed", photo="one", box=(0, 0, 1, 1))
+    np.testing.assert_allclose(estimate_center(surface, obj, 3), surface)
+    obj.position = (0.4, 0.2)
+    obj.object_depth = 2
+    np.testing.assert_allclose(estimate_center(surface, obj, 3), [0.4875, 0.305])
 
 
 def test_color_and_camera_geometry():
